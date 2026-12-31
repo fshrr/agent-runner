@@ -1,0 +1,76 @@
+#!/bin/sh
+# Manages the agent containers on the agent VM.
+set -eu
+APP_DIR=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+AGENTS_DIR=${AGENTS_DIR:-$HOME/agents}
+export APP_DIR AGENTS_DIR
+
+usage() {
+	cat <<'EOF'
+agents build                 Build the image with the newest Claude Code, Codex and browser
+agents add <project>         Make a settings file for a project
+agents sign-in <project>     Sign in to Claude and Codex for a project
+agents check <project>       Check that everything a project needs works
+agents setup-linear <project> Add any missing statuses to its Linear team
+agents once <project>        Do one step, then stop
+agents up [project]          Start one project, or every project and the shared services
+agents down [project]        Stop one project, or everything. Nothing is lost
+agents logs <project>        Follow a project's log
+agents run <project> ...     Any other agent-runner command, such as: status, pause, resume, stop SEE-1
+EOF
+	exit 1
+}
+
+project() {
+	PROJECT=$1
+	case $PROJECT in '' | *[!a-z0-9-]*) echo "Use lowercase letters, numbers and dashes for the project name" >&2; exit 1 ;; esac
+	[ -f "$AGENTS_DIR/projects/$PROJECT.env" ] || { echo "No settings for $PROJECT yet. Run: agents add $PROJECT" >&2; exit 1; }
+	mkdir -p "$AGENTS_DIR/shared" "$AGENTS_DIR/status/$PROJECT"
+	export PROJECT
+	shift
+	docker compose -p "agent-$PROJECT" -f "$APP_DIR/docker/project.yml" "$@"
+}
+services() { docker compose -f "$APP_DIR/docker/services.yml" "$@"; }
+projects() { for file in "$AGENTS_DIR"/projects/*.env; do [ -f "$file" ] && basename "$file" .env; done; }
+in_project() { name=$1; shift; project "$name" run --rm runner "$@"; }
+
+command=${1:-}
+[ $# -gt 0 ] && shift
+case $command in
+build)
+	docker build --pull --build-arg "TOOLS_FROM=$(date +%F)" -t agent-runner -f "$APP_DIR/docker/Dockerfile" "$APP_DIR"
+	docker image prune -f >/dev/null
+	;;
+add)
+	file="$AGENTS_DIR/projects/${1:?which project?}.env"
+	[ -f "$file" ] && { echo "$file already exists" >&2; exit 1; }
+	mkdir -p "$AGENTS_DIR/projects"
+	(umask 077 && cp "$APP_DIR/runner.env.example" "$file")
+	echo "Fill in $file, then run: agents sign-in $1"
+	;;
+sign-in)
+	in_project "${1:?which project?}" sh -c 'claude auth login; codex login --device-auth'
+	;;
+check) in_project "${1:?which project?}" agent-runner doctor ;;
+setup-linear) in_project "${1:?which project?}" agent-runner setup-linear ;;
+once) in_project "${1:?which project?}" agent-runner once ;;
+up)
+	if [ $# -gt 0 ]; then project "$1" up -d; exit; fi
+	projects | while read -r name; do project "$name" up -d </dev/null; done
+	[ -f "$AGENTS_DIR/webhooks.env" ] || (umask 077 && printf 'LINEAR_WEBHOOK_SECRET=\nGITHUB_WEBHOOK_SECRET=\n' >"$AGENTS_DIR/webhooks.env")
+	mkdir -p "$AGENTS_DIR/shared" "$AGENTS_DIR/status"
+	services up -d
+	;;
+down)
+	if [ $# -gt 0 ]; then project "$1" down; exit; fi
+	projects | while read -r name; do project "$name" down </dev/null; done
+	services down
+	;;
+logs) project "${1:?which project?}" logs -f --tail 100 runner ;;
+run)
+	name=${1:?which project?}
+	shift
+	project "$name" exec runner agent-runner "$@"
+	;;
+*) usage ;;
+esac

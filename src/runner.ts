@@ -1,0 +1,728 @@
+import { mkdir, readFile, realpath } from "node:fs/promises";
+import { join, sep } from "node:path";
+import { AppError, dropDatabase, usesDatabase, withApp } from "./app.ts";
+import { type Agents, LostSessionError } from "./agents.ts";
+import { agentEnv, type Machine, type RepoConfig, riskyFiles } from "./config.ts";
+import { AbortedError, exec, tail, UnavailableError } from "./exec.ts";
+import type { Git } from "./git.ts";
+import type { GitHub, Health, Pr } from "./github.ts";
+import type { Issue, Tracker } from "./linear.ts";
+import type { Shared } from "./shared.ts";
+import { ADDRESS, type Address, BUILD, type Build, CHECK, type Check, type Finding, PLAN, type Plan, type Review, TRIAGE, type Triage } from "./schemas.ts";
+import type { HandPr, Job, Stage, Store } from "./store.ts";
+
+/** First line of everything the runner writes, so it never mistakes its own words for a person's. */
+export const MARK = "**agent-runner**";
+/** Comes just before a plan in a ticket comment, so the whats-next skill can find it. */
+const PLAN_MARK = "## Plan";
+const MAX_ATTEMPTS = 3;
+/** Most times to open the app for one version of the work before asking a person. */
+const MAX_CHECKS = 5;
+const MINUTE = 60_000;
+/** Shortest wait before trying a tool again when it is out of usage or signed out. */
+const LIMIT_WAIT = 30 * MINUTE;
+
+type Deps = { store: Store; tracker: Tracker; github: GitHub; git: Git; agents: Agents; machine: Machine; config: RepoConfig; shared?: Shared; log?: (line: string) => void; now?: () => number };
+type Work = { name: string; feature?: boolean; rank: number[]; run: (signal: AbortSignal) => Promise<void>; fail: (error: Error) => Promise<void> };
+
+export class Runner {
+	#d: Deps;
+	#running = new Map<string, { abort: AbortController; since: number; done: Promise<void> }>();
+
+	constructor(deps: Deps) {
+		this.#d = deps;
+	}
+
+	#log = (line: string) => (this.#d.log ?? console.log)(`${new Date().toISOString()} ${line}`);
+	#now = () => this.#d.now?.() ?? Date.now();
+	get #jobs() {
+		return Object.values(this.#d.store.state.jobs);
+	}
+
+	/** Stops every running step. The tickets stay where they were, ready to carry on. */
+	interrupt() {
+		for (const { abort } of this.#running.values()) abort.abort();
+	}
+
+	/** Resolves when a running step finishes. */
+	anyDone = () => Promise.race([...this.#running.values()].map(({ done }) => done));
+	allDone = () => Promise.all([...this.#running.values()].map(({ done }) => done));
+	get busy() {
+		return this.#running.size;
+	}
+
+	/** What the status page shows. */
+	status() {
+		const { store, config } = this.#d;
+		return {
+			project: config.github,
+			updatedAt: new Date(this.#now()).toISOString(),
+			paused: store.paused(),
+			blocked: { claude: this.#blockedUntil("claude"), codex: this.#blockedUntil("codex") },
+			running: [...this.#running].map(([name, { since }]) => ({ name, since })),
+			jobs: this.#jobs.filter((job) => !["done", "stopped"].includes(job.stage)).map(({ key, title, url, stage, priority, pr }) => ({ key, title, url, stage, priority, pr: pr?.url })),
+		};
+	}
+
+	// ---------------------------------------------------------------- Checking Linear and GitHub
+
+	async sync() {
+		await this.#d.git.fetch();
+		await this.#syncTickets();
+		await this.#syncPrs();
+		this.#d.store.save();
+	}
+
+	async #syncTickets() {
+		const { tracker, store, config } = this.#d;
+		const { queue, input, ready, working, review } = config.statuses;
+		const issues = await tracker.issues([queue, input, ready, working, review], [config.bugLabel, config.featureLabel]);
+		const found = new Map(issues.map((issue) => [issue.id, issue]));
+
+		for (const issue of issues) {
+			const job = store.state.jobs[issue.id];
+			const queued = issue.status === queue || issue.status === ready;
+			if (!job || job.stage === "done" || job.stage === "stopped") {
+				if (queued) store.state.jobs[issue.id] = newJob(issue, issue.labels.includes(config.featureLabel) && !issue.labels.includes(config.bugLabel) ? "feature" : "bug", issue.status === ready, config.baseBranch, job);
+				continue;
+			}
+			job.priority = issue.priority;
+			job.title = issue.title;
+			job.description = issue.description;
+			job.blockedBy = issue.blockedBy;
+			if (job.stage !== "waiting") continue;
+			// Moving a ticket to Agent Ready is the only thing that counts as approval.
+			if (issue.status === ready) {
+				job.approved = true;
+				this.#go(job, ["triage", "plan"].includes(job.resumeAt) ? "build" : job.resumeAt);
+			} else if (issue.status === queue || (await this.#newComments(job)).length > 0) {
+				this.#go(job, job.resumeAt);
+			}
+		}
+
+		// Someone moved the ticket out of the agent's statuses, so leave it alone.
+		for (const job of this.#jobs) {
+			if (found.has(job.id) || ["done", "stopped", "in_review"].includes(job.stage)) continue;
+			const status = await tracker.status(job.id);
+			if (Object.values(config.statuses).includes(status) && status !== config.statuses.done) continue;
+			this.#log(`${job.key} was moved to ${status}, so I'm leaving it alone`);
+			const running = this.#running.get(job.key);
+			if (running) {
+				running.abort.abort();
+				await running.done;
+			}
+			this.#go(job, "stopped");
+		}
+	}
+
+	async #syncPrs() {
+		const { github, store, config, git, tracker } = this.#d;
+		for (const job of this.#jobs) {
+			if (job.stage !== "in_review" || !job.pr) continue;
+			const health = await github.health(job.pr.number);
+			if (health.state === "OPEN") {
+				if ((await this.#newPrComments(job)).length > 0) {
+					job.repairs = 0;
+					this.#go(job, "address");
+				} else await this.#lookForTrouble(job, health);
+				continue;
+			}
+			const merged = health.state === "MERGED";
+			if (merged) await tracker.move(job.id, config.statuses.done);
+			await this.#moveStackDown(job, merged);
+			await git.remove(job.key, job.branch);
+			if (config.app && usesDatabase(config.app)) await dropDatabase(this.#d.machine, job.key).catch((error) => this.#log(`${job.key}: ${error.message}`));
+			this.#go(job, merged ? "done" : "stopped");
+		}
+
+		if (!config.reviewHandOpenedPrs) return;
+		const ours = new Set(this.#jobs.map((job) => job.branch));
+		const open = (await github.openPrs()).filter((pr) => !pr.isDraft && !ours.has(pr.headRefName) && pr.createdAt >= store.state.startedAt);
+		for (const pr of open) {
+			const known = store.state.handPrs[pr.number];
+			if (!known) store.state.handPrs[pr.number] = { sha: pr.headRefOid, since: this.#now(), attempts: 0, retryAt: 0 };
+			else if (known.sha !== pr.headRefOid) Object.assign(known, { sha: pr.headRefOid, since: this.#now(), attempts: 0, retryAt: 0 });
+		}
+		this.#openPrs = new Map(open.map((pr) => [String(pr.number), pr]));
+		for (const number of Object.keys(store.state.handPrs)) if (!this.#openPrs.has(number)) delete store.state.handPrs[number];
+	}
+	#openPrs = new Map<string, Pr>();
+
+	/** Sends a PR back to Claude when its checks failed or it conflicts with its base, once for each new failure. */
+	async #lookForTrouble(job: Job, health: Health) {
+		const { git, config } = this.#d;
+		const checks = health.running ? [] : health.failed;
+		if (!health.conflicts && checks.length === 0) return;
+		const trouble = `${health.sha} ${health.conflicts ? await git.sha(`origin/${job.base}`) : ""} ${checks.map((c) => c.jobId ?? c.name).join()}`;
+		if (trouble === job.lastTrouble) return;
+		if (job.repairs >= config.maxRepairs) {
+			job.lastTrouble = trouble;
+			return this.#ask(job, [`${job.pr?.url} still has ${health.conflicts ? "conflicts" : "failing checks"} after ${job.repairs} repairs. Reply here to make me try again.`], "address", () => (job.repairs = 0));
+		}
+		Object.assign(job, { lastTrouble: trouble, trouble: { conflicts: health.conflicts, checks }, repairs: job.repairs + 1 });
+		this.#go(job, "address");
+	}
+
+	/** When the PR at the bottom of a stack closes, the ones built on it move to its base. */
+	async #moveStackDown(job: Job, merged: boolean) {
+		for (const above of this.#jobs) {
+			if (above.base !== job.branch || ["done", "stopped"].includes(above.stage)) continue;
+			above.base = job.base;
+			if (above.pr) await this.#d.github.setBase(above.pr.number, job.base);
+			if (merged) continue;
+			this.#running.get(above.key)?.abort.abort();
+			await this.#running.get(above.key)?.done;
+			await this.#ask(above, [`This was built on ${job.key}, whose PR was closed without merging, so its code is still in here. Tell me whether to take it out or drop this ticket too.`], above.pr ? "address" : "build");
+		}
+	}
+
+	/** The branch to build on: the main branch, or the one unfinished PR this ticket waits for. Undefined means not yet. */
+	#baseFor(job: Job): string | undefined {
+		if (job.started) return job.base;
+		const blockers = job.blockedBy.map((id) => this.#d.store.state.jobs[id]);
+		if (blockers.length === 0) return this.#d.config.baseBranch;
+		const [only] = blockers;
+		return blockers.length === 1 && only?.stage === "in_review" ? only.branch : undefined;
+	}
+
+	#blockedUntil = (tool: "claude" | "codex") => Math.max(this.#d.store.state.blocked[tool], this.#d.shared?.blockedUntil(tool) ?? 0);
+
+	// ---------------------------------------------------------------- Choosing what to do
+
+	#next(): Work | undefined {
+		const { state } = this.#d.store;
+		const now = this.#now();
+		const free = { claude: this.#blockedUntil("claude") <= now, codex: this.#blockedUntil("codex") <= now };
+		const waitingPrs = this.#jobs.filter((job) => ["check", "review", "publish", "in_review", "address"].includes(job.stage)).length;
+		const work: Work[] = [];
+		// With several agents, one is always kept free for bugs, plans and comments.
+		const features = [...this.#running.keys()].filter((name) => this.#jobs.some((job) => job.key === name && job.kind === "feature")).length;
+		const featuresFull = features >= Math.max(1, this.#d.machine.agents - 1);
+
+		for (const job of this.#jobs) {
+			if (job.retryAt > now || this.#running.has(job.key)) continue;
+			const step = this.#steps[job.stage];
+			if (!step || (step.needs === "claude" && !free.claude) || (step.needs === "both" && !(free.claude && free.codex))) continue;
+			if (job.stage === "build" && (waitingPrs + this.#jobs.filter((j) => j.stage === "build" && this.#running.has(j.key)).length >= this.#d.config.maxWaitingPrs || !this.#baseFor(job))) continue;
+			if (job.kind === "feature" && featuresFull && ["build", "check", "review"].includes(job.stage)) continue;
+			const priority = job.priority || 5; // Linear uses 0 for "no priority"
+			work.push({
+				name: job.key,
+				rank: [priority === 1 ? 0 : 1, step.rank, priority, Date.parse(job.createdAt)],
+				run: (signal) => step.run(job, signal),
+				fail: (error) => this.#failed(job, error),
+			});
+		}
+		for (const [number, entry] of Object.entries(state.handPrs)) {
+			const pr = this.#openPrs.get(number);
+			if (!pr || this.#running.has(`pr-${number}`) || !free.codex || entry.reviewedSha === entry.sha || entry.attempts >= MAX_ATTEMPTS || entry.retryAt > now) continue;
+			if (now - entry.since < this.#d.config.quietMinutes * MINUTE) continue;
+			work.push({
+				name: `pr-${number}`,
+				rank: [1, 3, 5, entry.since],
+				run: (signal) => this.#reviewHandPr(pr, entry, signal),
+				fail: async (error) => {
+					entry.attempts++;
+					entry.retryAt = now + 2 ** entry.attempts * MINUTE;
+					if (entry.attempts >= MAX_ATTEMPTS) await this.#alert(`I couldn't review PR ${number}: ${error.message}`);
+				},
+			});
+		}
+		return work.sort((a, b) => compare(a.rank, b.rank))[0];
+	}
+
+	#steps: Partial<Record<Stage, { needs?: "claude" | "both"; rank: number; run: (job: Job, signal: AbortSignal) => Promise<void> }>> = {
+		publish: { rank: 0, run: (job) => this.#publish(job) },
+		address: { needs: "claude", rank: 0, run: (job, signal) => this.#address(job, signal) },
+		review: { needs: "both", rank: 0, run: (job, signal) => this.#review(job, signal) },
+		check: { needs: "claude", rank: 0, run: (job, signal) => this.#check(job, signal) },
+		build: { needs: "claude", rank: 1, run: (job, signal) => this.#build(job, signal) },
+		review_plan: { needs: "both", rank: 1, run: (job, signal) => this.#reviewPlan(job, signal) },
+		triage: { needs: "claude", rank: 2, run: (job, signal) => this.#triage(job, signal) },
+		plan: { needs: "claude", rank: 2, run: (job, signal) => this.#plan(job, signal) },
+	};
+
+	/** Does one step of the most important work and waits for it. Returns false when there's nothing to do. */
+	async step(): Promise<boolean> {
+		const work = await this.#startNext();
+		await work?.done;
+		return work !== undefined;
+	}
+
+	/** Starts work until every agent is busy or nothing is left. */
+	async fill() {
+		while (this.#running.size < this.#d.machine.agents && (await this.#startNext())) {}
+	}
+
+	async #startNext() {
+		const { store, shared } = this.#d;
+		await this.#handleStops();
+		const work = store.paused() ? undefined : this.#next();
+		if (!work) {
+			shared?.noLongerWaiting();
+			return;
+		}
+		if (shared && !shared.take(work.name)) return;
+		const abort = new AbortController();
+		// Starts on the next tick, so the step can already be found in #running.
+		const done = Promise.resolve().then(() => this.#do(work, abort));
+		const running = { abort, since: Date.now(), done };
+		this.#running.set(work.name, running);
+		return running;
+	}
+
+	async #do(work: Work, abort: AbortController) {
+		const { store, shared } = this.#d;
+		const watch = setInterval(() => {
+			shared?.beat();
+			if (store.stopRequests().includes(work.name)) abort.abort();
+		}, 1000);
+		this.#log(`${work.name}: starting`);
+		try {
+			await work.run(abort.signal);
+		} catch (error) {
+			if (error instanceof AbortedError) this.#log(`${work.name}: stopped`);
+			else if (error instanceof UnavailableError) {
+				const until = Math.max(error.retryAt ?? 0, this.#now() + LIMIT_WAIT);
+				store.state.blocked[error.tool] = until;
+				// A usage limit hits every project. Being signed out only affects this one.
+				if (!error.signedOut) shared?.block(error.tool, until);
+				this.#log(`${error.message}. Trying again at ${new Date(until).toISOString()}`);
+				if (error.signedOut) await this.#alert(`${error.message} on the runner's machine. Sign in again to carry on.`);
+			} else {
+				this.#log(`${work.name}: ${(error as Error).message}`);
+				// Reporting a failure can fail too, for example when Linear is down. The step is tried again either way.
+				await work.fail(error as Error).catch((failure) => this.#log(`${work.name}: ${failure.message}`));
+			}
+		} finally {
+			clearInterval(watch);
+			this.#running.delete(work.name);
+			shared?.release(work.name);
+			store.save();
+		}
+		await this.#handleStops().catch((error) => this.#log(error.message));
+	}
+
+	async #handleStops() {
+		for (const key of this.#d.store.stopRequests()) {
+			if (this.#running.has(key)) continue;
+			const job = this.#jobs.find((j) => j.key === key);
+			if (job && !["done", "stopped", "waiting", "in_review"].includes(job.stage)) {
+				await this.#ask(job, "You stopped this one. Reply here when you want me to carry on.", job.stage);
+			}
+			this.#d.store.clearStop(key);
+			this.#d.store.save();
+		}
+	}
+
+	async #failed(job: Job, error: Error) {
+		job.attempts++;
+		job.retryAt = this.#now() + 2 ** job.attempts * MINUTE;
+		if (job.attempts < MAX_ATTEMPTS) return;
+		await this.#ask(job, `I tried this step ${MAX_ATTEMPTS} times and it kept failing. Reply here to make me try again.\n\n\`\`\`\n${tail(error.message, 1200)}\n\`\`\``, job.stage);
+	}
+
+	// ---------------------------------------------------------------- The steps for a ticket
+
+	async #triage(job: Job, signal: AbortSignal) {
+		const { output, recordings } = await this.#claude<Triage>(job, "triage-bug", "", TRIAGE, signal);
+		job.plan = [output.cause && `**Cause:** ${output.cause}`, output.plan].filter(Boolean).join("\n\n");
+		const risky = riskyFiles(output.files, this.#d.config.risky);
+		const fix = output.outcome === "fix_now" || output.outcome === "needs_approval";
+		if (fix && (job.approved || (output.outcome === "fix_now" && risky.length === 0))) {
+			await this.#say(job, [output.summary, job.plan, "This is small and clear, so I'm fixing it now.", ...recordings]);
+			return this.#go(job, "build");
+		}
+		const ending = {
+			fix_now: `This touches files that need your approval: ${risky.map((f) => `\`${f}\``).join(", ")}`,
+			needs_approval: "",
+			needs_info: "I couldn't reproduce this yet.",
+			not_a_bug: "I don't think this is a bug. Close the ticket if you agree, or reply if you don't.",
+		}[output.outcome];
+		const approve = fix ? `Move this to **${this.#d.config.statuses.ready}** to approve the fix, or reply with changes.` : "";
+		await this.#ask(job, [output.summary, job.plan, ending, bullets(output.questions), ...recordings, approve], "triage");
+	}
+
+	async #plan(job: Job, signal: AbortSignal) {
+		const { output } = await this.#claude<Plan>(job, "plan-feature", job.plan && `## The plan so far\n\n${job.plan}`, PLAN, signal);
+		if (output.outcome === "needs_info") return this.#ask(job, ["I need a few answers before I can plan this.", output.summary, bullets(output.questions)], "plan");
+		Object.assign(job, { plan: output.plan, summary: output.summary });
+		this.#go(job, "review_plan");
+	}
+
+	async #reviewPlan(job: Job, signal: AbortSignal) {
+		const cwd = await this.#copy(job, signal);
+		const review = await this.#d.agents.review({ name: `${job.key}-plan`, cwd, signal, context: `## The ticket: ${job.title}\n\n${job.description}\n\n## The plan\n\n${job.plan}` });
+		let questions: string[] = [];
+		if (review.findings.length > 0) {
+			const points = review.findings.map((f) => describe(f)).join("\n\n");
+			const { output } = await this.#claude<Plan>(job, "plan-feature", `## Your plan\n\n${job.plan}\n\n## What Codex said about it\n\nUse what's right. In the plan, list anything you disagree with and why, under "Still disputed".\n\n${points}`, PLAN, signal);
+			questions = output.questions;
+			if (output.plan) Object.assign(job, { plan: output.plan, summary: output.summary });
+		}
+		if (job.approved) {
+			await this.#say(job, [job.summary, job.plan]);
+			return this.#go(job, "build");
+		}
+		await this.#ask(job, [job.summary, PLAN_MARK, job.plan, questions.length ? `**Questions**\n\n${bullets(questions)}` : "", `Move this to **${this.#d.config.statuses.ready}** to approve the plan, or reply with changes.`], "plan");
+	}
+
+	async #build(job: Job, signal: AbortSignal) {
+		const { git, config } = this.#d;
+		if (!job.started) {
+			job.base = this.#baseFor(job) ?? job.base;
+			const path = await this.#copy(job, signal);
+			if (await git.catchUp(path, job.base)) {
+				const failure = await this.#runCommands(path, config.setup, signal);
+				if (failure) throw new Error(`Setting up the newest code failed.\n${failure}`);
+			}
+			job.started = true;
+			this.#d.store.save();
+		}
+		const { output, recordings, cwd } = await this.#claude<Build>(job, job.kind === "feature" ? "build-feature" : "build-fix", `## The plan${job.approved ? " (approved by a person)" : ""}\n\n${job.plan || "None yet. Work it out from the ticket."}`, BUILD, signal);
+		if (output.outcome === "stuck") return this.#ask(job, ["I got stuck.", output.summary, bullets(output.questions), ...recordings], "build");
+		await this.#d.git.commitAll(cwd, `${verb(job)}: ${job.title} (${job.key})`);
+		if ((await this.#d.git.changedFiles(cwd, job.base)).length === 0) throw new Error("Claude said it was done but changed no files");
+		Object.assign(job, { summary: output.summary, testing: output.testing, fixRounds: 0, checkRounds: 0, responses: [], unresolved: [] });
+		job.recordings.push(...recordings);
+		this.#go(job, this.#d.config.app ? "check" : "review");
+	}
+
+	/** Runs this ticket's copy of the app and has Claude repeat the bug's steps in a browser. */
+	async #check(job: Job, signal: AbortSignal) {
+		const { git, config, machine } = this.#d;
+		const app = config.app;
+		if (!app) return this.#go(job, "review");
+		if (job.checkRounds >= MAX_CHECKS) {
+			return this.#ask(job, [`I've checked this in the app ${MAX_CHECKS} times and it still isn't settled. No changes have been pushed.`, job.check?.summary], "check", () => (job.checkRounds = 0));
+		}
+		const cwd = await this.#copy(job, signal);
+		await git.commitAll(cwd, `${verb(job)}: ${job.title} (${job.key})`);
+		const before = await git.head(cwd);
+
+		try {
+			const { output, recordings } = await withApp({ app, machine, name: job.key, cwd, signal }, (url) =>
+				this.#claude<Check>(job, job.kind === "feature" ? "check-feature" : "check-fix", [`## The app\n\n${url}`, app.notes, `## What you changed\n\n${job.summary}`].filter(Boolean).join("\n\n"), CHECK, signal),
+			);
+			job.checkRounds++;
+			job.recordings.push(...recordings);
+			await git.commitAll(cwd, `${verb(job)}: ${job.title} (${job.key})`);
+			job.check = { outcome: output.outcome, summary: output.summary, sha: await git.head(cwd) };
+			if (output.outcome === "broken") {
+				const files = job.recordings.splice(0);
+				return this.#ask(job, ["This doesn't work yet when I try it in the app.", output.summary, ...files], "check");
+			}
+			this.#go(job, job.check.sha === job.reviewedSha ? "publish" : "review");
+		} catch (error) {
+			if (!(error instanceof AppError)) throw error;
+			const { output } = await this.#claude<Address>(job, "address-review", `## The app won't start\n\n\`\`\`\n${error.message}\n\`\`\``, ADDRESS, signal);
+			job.checkRounds++;
+			await git.commitAll(cwd, `fix: get the app to start (${job.key})`);
+			if ((await git.head(cwd)) !== before) return;
+			await this.#ask(job, ["I couldn't start the app to check the fix.", output.summary, `\`\`\`\n${tail(error.message, 1200)}\n\`\`\``], "check");
+		}
+	}
+
+	/** One pass: check the files, run the tests, ask Codex, and have Claude deal with what they found. */
+	async #review(job: Job, signal: AbortSignal) {
+		const { git, config, agents } = this.#d;
+		const cwd = await this.#copy(job, signal);
+		// Picks up edits from a step that was interrupted before it could commit.
+		await git.commitAll(cwd, `${verb(job)}: ${job.title} (${job.key})`);
+		const sha = await git.head(cwd);
+
+		const risky = job.approved ? [] : riskyFiles(await git.changedFiles(cwd, job.base), config.risky);
+		if (risky.length > 0) {
+			return this.#ask(job, ["This turned out to touch files that need your approval.", job.summary, bullets(risky.map((f) => `\`${f}\``)), `Move this to **${config.statuses.ready}** to approve it. No PR has been opened.`], "review");
+		}
+
+		const failure = await this.#runCommands(cwd, config.checks, signal);
+		const disagreements = job.responses.filter((r) => r.action === "disagreed");
+		const review: Review = failure
+			? { summary: "", findings: [{ title: "A check failed", file: "", line: null, explanation: failure }] }
+			: await agents.review({
+					name: job.key,
+					cwd,
+					base: `origin/${job.base}`,
+					signal,
+					context: [
+						`## The ticket: ${job.title}\n\n${job.description}`,
+						job.kind === "feature" && `## The approved plan\n\n${job.plan}`,
+						`## What the author says\n\n${job.summary}`,
+						disagreements.length ? `## Points the author already disagreed with\n\nRaise one again only if you can show the author is wrong.\n\n${bullets(disagreements.map((r) => `${r.title}: ${r.reply}`))}` : "",
+					].filter(Boolean).join("\n\n"),
+				});
+
+		const publish = (unresolved = review.findings) => {
+			Object.assign(job, { reviewedSha: sha, reviewSummary: review.summary, unresolved: unresolved.map((f) => describe(f)) });
+			// Review fixes changed the code, so look at it in the app again before anyone else does.
+			this.#go(job, config.app && job.check?.sha !== sha ? "check" : "publish");
+		};
+		if (review.findings.length === 0) return publish();
+		if (job.fixRounds >= config.maxFixRounds) {
+			if (!failure) return publish();
+			return this.#ask(job, [`The checks still fail after ${job.fixRounds} tries. No PR has been opened.`, `\`\`\`\n${failure}\n\`\`\``], "review", () => (job.fixRounds = 0));
+		}
+
+		const { output } = await this.#claude<Address>(job, "address-review", `## Review findings\n\n${review.findings.map((f) => describe(f)).join("\n\n")}`, ADDRESS, signal);
+		job.fixRounds++;
+		job.responses.push(...output.responses);
+		await git.commitAll(cwd, `fix: address review (${job.key})`);
+		if ((await git.head(cwd)) !== sha || failure) return;
+		// Nothing changed, so this review still covers the code. If Claude answered every point, they show up as its
+		// disagreements. Otherwise list the findings as Codex wrote them.
+		const answered = output.responses.length >= review.findings.length && output.responses.every((r) => r.action !== "fixed");
+		publish(answered ? [] : review.findings);
+	}
+
+	async #publish(job: Job) {
+		const { git, github, config, tracker } = this.#d;
+		const cwd = git.path(job.key);
+		await git.fetch();
+		if (await git.mergeRemote(cwd, job.branch)) return this.#go(job, "review");
+		if ((await git.head(cwd)) !== job.reviewedSha) return this.#go(job, "review");
+
+		await git.push(cwd, job.branch);
+		const pr = (await github.prForBranch(job.branch)) ?? (await github.create(job.branch, job.base, `${verb(job)}: ${job.title} (${job.key})`, prBody(job)));
+		const isNew = job.pr?.number !== pr.number;
+		if (isNew) job.pr = { number: pr.number, url: pr.url };
+		const current = job.pr as NonNullable<Job["pr"]>;
+		current.summaryComment = await this.#postSummary(pr.number, reviewSummary(job), current.summaryComment);
+		const recordings = job.recordings.splice(0);
+		if (isNew || recordings.length) await this.#say(job, [`${isNew ? "This is ready for you to test" : "I've updated the PR"}: ${pr.url}`, job.summary, checkSummary(job), ...recordings]);
+		await tracker.move(job.id, config.statuses.review);
+		if (isNew) await this.#alert(`${job.key} is ready to test: ${job.title}\n${pr.url}`);
+		this.#go(job, "in_review");
+	}
+
+	async #address(job: Job, signal: AbortSignal) {
+		const { git, github, config } = this.#d;
+		const number = (job.pr as NonNullable<Job["pr"]>).number;
+		const cwd = await this.#copy(job, signal);
+		await git.mergeRemote(cwd, job.branch);
+		const before = await git.head(cwd);
+		const comments = await this.#newPrComments(job);
+		const replies = await this.#newComments(job);
+		const conflicts = job.trouble.conflicts ? await git.mergeBase(cwd, job.base) : [];
+		const logs = await Promise.all(job.trouble.checks.map(async (c) => `**${c.name}**\n\`\`\`\n${c.jobId ? await github.jobLog(c.jobId).catch(() => "(no log)") : "(no log)"}\n\`\`\``));
+		const details = [
+			comments.length && `## Comments on the PR\n\n${comments.map((c) => `**${c.author}**${c.where ? ` on \`${c.where}\`` : ""}:\n${c.body}`).join("\n\n")}`,
+			logs.length && `## Checks that failed on GitHub\n\n${logs.join("\n\n")}`,
+			conflicts.length && `## Conflicts\n\n\`${job.base}\` has moved on, and merging it left conflicts in these files. Keep what both sides were trying to do, and remove every conflict marker.\n\n${bullets(conflicts)}`,
+		].filter(Boolean);
+		if (details.length > 0 || replies.length > 0) {
+			const { output } = await this.#claude<Address>(job, "address-review", details.join("\n\n"), ADDRESS, signal);
+			const unsolved = await git.unsolved(cwd, conflicts);
+			if (unsolved.length > 0) throw new Error(`Conflict markers are still in ${unsolved.join(", ")}`);
+			await git.commitAll(cwd, conflicts.length ? `Merge ${job.base} (${job.key})` : `${verb(job)}: address PR comments (${job.key})`);
+			if (comments.length > 0) job.seenPrComment = (comments.at(-1) as { createdAt: string }).createdAt;
+			await github.comment(number, `${MARK}\n\n${output.summary}\n\n${bullets(output.responses.map((r) => `${r.title}: ${r.reply}`))}`);
+		}
+		job.trouble = { conflicts: false, checks: [] };
+		const after = await git.head(cwd);
+		if (after === before && after === job.reviewedSha) {
+			await this.#d.tracker.move(job.id, config.statuses.review);
+			return this.#go(job, "in_review");
+		}
+		Object.assign(job, { fixRounds: 0, checkRounds: 0, responses: [], unresolved: [] });
+		this.#go(job, config.app ? "check" : "review");
+	}
+
+	// ---------------------------------------------------------------- PRs opened by hand
+
+	async #reviewHandPr(pr: Pr, entry: HandPr, signal: AbortSignal) {
+		const { git, agents } = this.#d;
+		const name = `pr-${pr.number}`;
+		const { sha } = entry;
+		await git.createForPr(name, pr.number, sha);
+		try {
+			const review = await agents.review({ name, cwd: git.path(name), base: `origin/${pr.baseRefName}`, context: `## The PR\n\n${pr.title}`, signal });
+			const findings = review.findings.length ? review.findings.map((f) => describe(f)).join("\n\n") : "Nothing worth stopping for.";
+			entry.comment = await this.#postSummary(pr.number, `${MARK}\n\n**Codex review of \`${sha.slice(0, 7)}\`:** ${review.summary}\n\n${findings}`, entry.comment);
+			entry.reviewedSha = sha;
+		} finally {
+			await git.remove(name);
+		}
+	}
+
+	// ---------------------------------------------------------------- Helpers
+
+	#go(job: Job, stage: Stage) {
+		this.#log(`${job.key}: ${job.stage} → ${stage}`);
+		Object.assign(job, { stage, attempts: 0, retryAt: 0 });
+		this.#d.store.save();
+	}
+
+	async #claude<T extends object>(job: Job, skill: string, details: string, schema: object, signal: AbortSignal) {
+		const { agents, tracker, machine, config } = this.#d;
+		const cwd = await this.#copy(job, signal);
+		await tracker.move(job.id, config.statuses.working);
+		const artifacts = join(machine.home, "artifacts", job.key);
+		await mkdir(artifacts, { recursive: true });
+
+		const instructions = await readFile(join(import.meta.dirname, "..", "prompts", `${skill}.md`), "utf8");
+		const fresh = await this.#newComments(job);
+		const onSession = (id: string) => {
+			job.session = id;
+			this.#d.store.save();
+		};
+		const ask = async (session?: string) => {
+			const all = session ? fresh : (await tracker.comments(job.id)).filter((c) => c.author);
+			const comments = all.map((c) => `**${c.body.startsWith(MARK) ? "You, earlier" : c.author}:**\n${c.body}`).join("\n\n");
+			const ticket = session ? "" : `## Ticket ${job.key}: ${job.title}\n\n${job.description || "(no description)"}`;
+			const prompt = [instructions, `Save any recordings in ${artifacts}`, ticket, comments && `## ${session ? "New comments" : "Comments"} on the ticket\n\n${comments}`, details]
+				.filter(Boolean)
+				.join("\n\n");
+			return agents.claude<T>({ name: `${job.key}-${skill}`, cwd, artifacts, prompt, schema, session, onSession, signal });
+		};
+		let output: T;
+		try {
+			output = await ask(job.session);
+		} catch (error) {
+			if (!(error instanceof LostSessionError)) throw error;
+			this.#log(`${job.key}: the saved conversation is gone, starting a new one from the ticket`);
+			output = await ask();
+		}
+		if (fresh.length) job.seenComment = (fresh.at(-1) as { createdAt: string }).createdAt;
+		this.#d.store.save();
+		const files = "recordings" in output ? (output.recordings as string[]) : [];
+		return { output, recordings: await this.#upload(files, artifacts), cwd };
+	}
+
+	/** The ticket's own copy of the code, set up and ready. */
+	async #copy(job: Job, signal: AbortSignal) {
+		const { git, config } = this.#d;
+		const cwd = git.path(job.key);
+		if (await git.create(job.key, job.branch, job.base)) {
+			const failure = await this.#runCommands(cwd, config.setup, signal).catch(async (error) => {
+				await git.remove(job.key);
+				throw error;
+			});
+			if (failure) {
+				await git.remove(job.key);
+				throw new Error(`Setting up a copy of the code failed.\n${failure}`);
+			}
+		}
+		return cwd;
+	}
+
+	async #runCommands(cwd: string, commands: string[], signal: AbortSignal): Promise<string | undefined> {
+		const { machine, config } = this.#d;
+		for (const command of commands) {
+			const result = await exec("sh", ["-c", command], { cwd, env: agentEnv(machine.home, [], { CI: "true", ...config.checkEnv }), signal, timeoutMs: 30 * MINUTE });
+			if (result.code !== 0) return tail(`$ ${command}${result.timedOut ? " (took too long)" : ""}\n${result.stdout}\n${result.stderr}`.trim(), 5000);
+		}
+	}
+
+	#newComments = async (job: Job) => (await this.#d.tracker.comments(job.id)).filter((c) => c.author && c.createdAt > job.seenComment && !c.body.startsWith(MARK));
+
+	#newPrComments = async (job: Job) =>
+		(await this.#d.github.comments((job.pr as NonNullable<Job["pr"]>).number)).filter((c) => c.createdAt > job.seenPrComment && !c.body.startsWith(MARK) && this.#d.config.people.includes(c.author));
+
+	#say = (job: Job, parts: (string | undefined)[]) => this.#d.tracker.comment(job.id, [MARK, ...parts].filter(Boolean).join("\n\n"));
+
+	async #ask(job: Job, message: string | (string | undefined)[], resumeAt: Stage, before?: () => void) {
+		before?.();
+		await this.#say(job, [message].flat());
+		await this.#d.tracker.move(job.id, this.#d.config.statuses.input);
+		job.resumeAt = resumeAt;
+		this.#go(job, "waiting");
+		await this.#alert(`${job.key} needs you: ${job.title}\n${job.url}`);
+	}
+
+	async #alert(text: string) {
+		const { alertUrl } = this.#d.machine;
+		if (!alertUrl) return;
+		await fetch(alertUrl, { method: "POST", body: text, signal: AbortSignal.timeout(10_000) }).catch((error) => this.#log(`Alert failed: ${error.message}`));
+	}
+
+	/** Uploads recordings to Linear. Only files Claude saved in the ticket's own folder are allowed out. */
+	async #upload(files: string[], folder: string): Promise<string[]> {
+		const root = await realpath(folder);
+		const links: string[] = [];
+		for (const file of files.slice(0, 5)) {
+			try {
+				const path = await realpath(file);
+				if (!path.startsWith(root + sep)) throw new Error("it isn't in the ticket's folder");
+				links.push(`![Recording](${await this.#d.tracker.upload(path)})`);
+			} catch (error) {
+				this.#log(`Skipped recording ${file}: ${(error as Error).message}`);
+			}
+		}
+		return links;
+	}
+
+	async #postSummary(pr: number, body: string, existing?: number) {
+		if (!existing) return this.#d.github.comment(pr, body);
+		await this.#d.github.editComment(existing, body);
+		return existing;
+	}
+}
+
+const newJob = (issue: Issue, kind: Job["kind"], approved: boolean, base: string, previous?: Job): Job => ({
+	kind,
+	base,
+	blockedBy: issue.blockedBy,
+	started: false,
+	trouble: { conflicts: false, checks: [] },
+	lastTrouble: "",
+	repairs: 0,
+	id: issue.id,
+	key: issue.key,
+	title: issue.title,
+	description: issue.description,
+	url: issue.url,
+	priority: issue.priority,
+	createdAt: issue.createdAt,
+	stage: kind === "feature" ? "plan" : "triage",
+	resumeAt: kind === "feature" ? "plan" : "triage",
+	branch: branchFor(issue.key, previous),
+	approved,
+	session: previous?.session,
+	seenComment: previous?.seenComment ?? "",
+	seenPrComment: "",
+	plan: "",
+	summary: "",
+	testing: "",
+	recordings: [],
+	fixRounds: 0,
+	checkRounds: 0,
+	responses: [],
+	unresolved: [],
+	reviewSummary: "",
+	attempts: 0,
+	retryAt: 0,
+});
+
+const verb = (job: Job) => (job.kind === "feature" ? "feat" : "fix");
+
+/** A new branch if the last PR was closed, so rejected work doesn't come back. */
+const branchFor = (key: string, previous?: Job) => {
+	if (!previous) return `agent/${key.toLowerCase()}`;
+	if (!previous.pr) return previous.branch;
+	const [, base, count] = previous.branch.match(/^(.*?)(?:-run(\d+))?$/) as RegExpMatchArray;
+	return `${base}-run${Number(count ?? 1) + 1}`;
+};
+
+const compare = (a: number[], b: number[]) => a.map((n, i) => n - (b[i] ?? 0)).find((d) => d !== 0) ?? 0;
+const bullets = (items: string[]) => items.map((item) => `- ${item}`).join("\n");
+const describe = (f: Finding) => `**${f.title}**${f.file ? ` (\`${f.file}${f.line ? `:${f.line}` : ""}\`)` : ""}\n${f.explanation}`;
+
+const checkSummary = (job: Job) =>
+	job.check && `**${job.check.outcome === "works" ? "Checked in the running app" : "Not checked in the running app"}:** ${job.check.summary}`;
+
+const prBody = (job: Job) =>
+	[`Fixes ${job.key}: ${job.url}`, job.summary, `**Testing**\n\n${job.testing}`, job.recordings.length ? "The recordings are on the ticket." : ""].filter(Boolean).join("\n\n");
+
+const reviewSummary = (job: Job) => {
+	const by = (action: string) => job.responses.filter((r) => r.action === action).map((r) => `${r.title}: ${r.reply}`);
+	const section = (title: string, items: string[]) => (items.length ? `**${title}**\n\n${bullets(items)}` : "");
+	return [
+		MARK,
+		`**Codex review of \`${job.reviewedSha?.slice(0, 7)}\`:** ${job.reviewSummary || "Nothing worth stopping for."}`,
+		checkSummary(job),
+		section("Fixed before this PR was opened or updated", by("fixed")),
+		section("Claude disagrees, so please decide", [...by("disagreed"), ...by("answered")]),
+		job.unresolved.length ? `**Still raised by Codex on this version**\n\n${job.unresolved.join("\n\n")}` : "",
+	].filter(Boolean).join("\n\n");
+};

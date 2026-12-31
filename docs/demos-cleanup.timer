@@ -1,0 +1,9 @@
+[Unit]
+Description=Free disk space used by old demo builds every night
+
+[Timer]
+OnCalendar=*-*-* 04:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

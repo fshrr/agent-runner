@@ -1,0 +1,8 @@
+[Unit]
+Description=Free disk space used by old demo builds
+
+[Service]
+Type=oneshot
+Environment=DOCKER_HOST=unix://%t/docker.sock
+ExecStart=/usr/bin/docker image prune -f
+ExecStart=/usr/bin/docker builder prune -f --keep-storage 15GB

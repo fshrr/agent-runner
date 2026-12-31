@@ -1,0 +1,13 @@
+defaultProxyProvider: default
+docker:
+  local:
+    host: unix:///var/run/docker.sock
+    defaultProxyProvider: default
+tailscale:
+  dataDir: /data/
+  providers:
+    default:
+      # From Tailscale > Settings > Keys. Make it reusable and ephemeral, with the tag below.
+      # In your Tailscale access rules, let your own devices reach tag:demo, and give tag:demo no access to anything.
+      authKey: ""
+      tags: "tag:demo"

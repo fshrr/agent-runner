@@ -1,0 +1,25 @@
+# Shared by every project: the webhook receiver and the status page. Both listen on this machine only.
+# Tailscale decides who can reach them: the whole internet for webhooks, your own devices for the status page.
+name: agent-services
+services:
+  webhooks:
+    image: agent-runner
+    command: [agent-runner, webhooks]
+    env_file: ["${AGENTS_DIR}/webhooks.env"]
+    environment: { AGENT_RUNNER_SHARED: /shared }
+    volumes: ["${AGENTS_DIR}/shared:/shared"]
+    ports: ["127.0.0.1:8080:8080"]
+    <<: &small
+      init: true
+      read_only: true
+      mem_limit: 256m
+      cap_drop: [ALL]
+      security_opt: ["no-new-privileges"]
+      restart: unless-stopped
+  status:
+    image: agent-runner
+    command: [agent-runner, status-page]
+    environment: { AGENT_RUNNER_STATUS: /status }
+    volumes: ["${AGENTS_DIR}/status:/status:ro"]
+    ports: ["127.0.0.1:8081:8081"]
+    <<: *small

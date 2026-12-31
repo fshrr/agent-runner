@@ -1,0 +1,20 @@
+[Unit]
+Description=One demo per PR stack
+After=docker.service
+Wants=docker.service
+
+[Service]
+EnvironmentFile=%h/demos.env
+Environment=AGENT_RUNNER_HOME=%h/demos
+Environment=DOCKER_HOST=unix://%t/docker.sock
+Environment=GIT_CONFIG_COUNT=1
+Environment=GIT_CONFIG_KEY_0=credential.https://github.com.helper
+Environment="GIT_CONFIG_VALUE_0=!gh auth git-credential"
+WorkingDirectory=/opt/agent-runner
+ExecStartPre=/usr/bin/docker compose -f docker/tsdproxy.yml up -d
+ExecStart=/usr/bin/env node src/main.ts demos
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

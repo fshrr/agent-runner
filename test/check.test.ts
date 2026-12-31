@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { address, app, build, check, finding, triage, world } from "./world.ts";
+
+const skills = (w: ReturnType<typeof world>) =>
+	w.calls("claude-calls.jsonl").map(({ prompt }) => (/Check your fix in the running app/.test(prompt) ? "check" : /comments on your work/.test(prompt) ? "address" : /Fix the bug in this ticket/.test(prompt) ? "build" : "triage"));
+
+test("Claude tries the fix in the ticket's own copy of the app before review, and the app is stopped after", async () => {
+	const w = world({ app });
+	const issue = w.linear.add("T-1");
+	w.put("claude.json", [triage(), build({ "src/save.txt": "fixed\n", ".playwright-cli/page.yml": "x" }), { ...check("works", undefined, { recordings: ["$ARTIFACTS/after.webm"] }), record: "after.webm" }]);
+	await w.settle();
+	assert.equal(issue.status, "In Review");
+	assert.deepEqual(skills(w), ["triage", "build", "check"]);
+	assert.throws(() => w.git("show", "agent/t-1:.playwright-cli/page.yml"), "browser working files stay out of the PR");
+	const call = w.calls("claude-calls.jsonl")[2];
+	assert.equal(call.page, "postgresql://agent@localhost:5432/agent_t_1 fixed\n", "the fixed code, on its own database");
+	assert.match(call.prompt, /Sign in as test@local/);
+	await assert.rejects(fetch(call.url), "the app is stopped");
+	assert.match(w.get("gh.json").comments[0].body, /Checked in the running app:\*\* I clicked save/);
+	assert.match(w.linear.last(issue), /ready for you to test[\s\S]*!\[Recording\]/);
+
+	const { prs, comments } = w.get("gh.json");
+	w.put("gh.json", { prs: [{ ...prs[0], state: "MERGED" }], comments });
+	await w.settle();
+	assert.equal(readFileSync(join(w.dir, "psql.txt"), "utf8").match(/DROP DATABASE IF EXISTS agent_t_1/g)?.length, 2, "dropped before use and after merge");
+});
+
+test("code changed by review is checked in the app again, and code changed by the check is reviewed again", async () => {
+	const w = world({ app });
+	w.linear.add("T-1");
+	w.put("claude.json", [triage(), build(), check(), address("fixed", { "src/save.txt": "after review\n" }), check("works", { "src/save.txt": "after check\n" }), check()]);
+	w.put("codex.json", [finding()]);
+	await w.settle();
+	assert.deepEqual(skills(w), ["triage", "build", "check", "address", "check"]);
+	const reviews = w.calls("codex-calls.jsonl");
+	assert.equal(reviews.length, 3);
+	assert.equal(reviews[2].head, w.git("rev-parse", "agent/t-1"));
+	assert.equal(w.git("show", "agent/t-1:src/save.txt"), "after check");
+});
+
+test("a fix that doesn't work goes to a person, not to a PR", async () => {
+	const w = world({ app });
+	const issue = w.linear.add("T-1");
+	w.put("claude.json", [triage(), build(), check("broken")]);
+	await w.settle();
+	assert.equal(issue.status, "Needs Input");
+	assert.equal(w.get("gh.json").prs.length, 0);
+	assert.equal(w.calls("codex-calls.jsonl").length, 0);
+});
+
+test("the PR says plainly when the fix couldn't be checked", async () => {
+	const w = world({ app });
+	w.linear.add("T-1");
+	w.put("claude.json", [triage(), build(), check("not_checked")]);
+	await w.settle();
+	assert.match(w.get("gh.json").comments[0].body, /Not checked in the running app/);
+});
+
+test("Claude fixes an app that won't start, and asks for help if it can't", async () => {
+	const w = world({ app });
+	const issue = w.linear.add("T-1");
+	w.put("claude.json", [triage(), build({ crash: "x" }), address("answered")]);
+	await w.settle();
+	assert.equal(issue.status, "Needs Input");
+	assert.match(w.calls("claude-calls.jsonl")[2].prompt, /The app won't start[\s\S]*test ! -e crash/);
+	assert.match(w.linear.last(issue), /couldn't start the app/);
+});
+
+test("stopping a ticket during the check also stops its app", async () => {
+	const w = world({ app });
+	w.linear.add("T-1");
+	w.put("claude.json", [triage(), build(), { ...check(), hang: true }]);
+	for (let i = 0; i < 2; i++) {
+		await w.runner.sync();
+		await w.runner.step();
+	}
+	const running = w.runner.step();
+	while (w.calls("claude-calls.jsonl").length < 3) await new Promise((resolve) => setTimeout(resolve, 50));
+	w.store().requestStop("T-1");
+	await running;
+	assert.equal(w.stage("T-1"), "waiting");
+	await assert.rejects(fetch(w.calls("claude-calls.jsonl")[2].url));
+});

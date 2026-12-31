@@ -1,0 +1,38 @@
+# One project's agents. Started by setup/agents, once per project.
+services:
+  postgres:
+    # Shares its network with the runner, so tickets' databases are on localhost and nothing else can reach them.
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: agent, POSTGRES_PASSWORD: agent }
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    healthcheck: { test: [CMD, pg_isready, -U, agent], interval: 5s, retries: 20 }
+    shm_size: 256mb
+    restart: unless-stopped
+
+  runner:
+    image: agent-runner
+    network_mode: service:postgres
+    depends_on: { postgres: { condition: service_healthy } }
+    env_file: ["${AGENTS_DIR}/projects/${PROJECT}.env"]
+    environment:
+      AGENT_RUNNER_HOME: /home/node/runner
+      AGENT_RUNNER_POSTGRES_URL: postgresql://agent:agent@localhost:5432/postgres
+      AGENT_RUNNER_SHARED: /shared
+      AGENT_RUNNER_STATUS: /status
+      AGENT_RUNNER_TOTAL_AGENTS: ${TOTAL_AGENTS:-2}
+    volumes:
+      - home:/home/node # sign-ins, code, progress and logs
+      - ${AGENTS_DIR}/shared:/shared
+      - ${AGENTS_DIR}/status/${PROJECT}:/status
+    init: true
+    shm_size: 1gb
+    mem_limit: ${MEMORY:-8g}
+    pids_limit: 4096
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges", "seccomp=${APP_DIR}/docker/seccomp.json"]
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+volumes:
+  postgres:
+  home:

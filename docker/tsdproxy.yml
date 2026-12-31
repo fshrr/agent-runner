@@ -1,0 +1,15 @@
+# Gives every demo its own address on your tailnet. Runs once, in the demos user's own Docker.
+name: tsdproxy
+services:
+  tsdproxy:
+    image: almeidapaulopt/tsdproxy:2
+    volumes:
+      - ${XDG_RUNTIME_DIR}/docker.sock:/var/run/docker.sock
+      - data:/data
+      - ${HOME}/tsdproxy:/config:ro
+    networks: [demos]
+    mem_limit: 512m
+    restart: unless-stopped
+volumes: { data: }
+networks:
+  demos: { external: true }
