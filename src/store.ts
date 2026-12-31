@@ -38,6 +38,8 @@ export type Job = {
 	session?: string;
 	/** Newest ticket comment Claude has been given. */
 	seenComment: string;
+	/** IDs of the comments the runner wrote on the ticket. Anyone can copy its first line, so only these count as its own words. */
+	ownComments: string[];
 	/** Newest PR comment Claude has been given. */
 	seenPrComment: string;
 	plan: string;

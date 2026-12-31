@@ -20,8 +20,8 @@ export interface Tracker {
 	issues(statuses: string[], labels: string[]): Promise<Issue[]>;
 	status(id: string): Promise<string>;
 	comments(id: string): Promise<Comment[]>;
-	/** Returns the time the comment was created, as Linear recorded it. */
-	comment(id: string, body: string): Promise<string>;
+	/** Returns the comment's ID, and the time Linear recorded for it. */
+	comment(id: string, body: string): Promise<Pick<Comment, "id" | "createdAt">>;
 	move(id: string, status: string): Promise<void>;
 	upload(path: string): Promise<string>;
 }
@@ -176,8 +176,8 @@ export class Linear implements Tracker {
 	}
 
 	async comment(issueId: string, body: string) {
-		const data = await this.#query<{ commentCreate: { comment: { createdAt: string } } }>(QUERIES.comment, { input: { issueId, body } });
-		return data.commentCreate.comment.createdAt;
+		const data = await this.#query<{ commentCreate: { comment: Pick<Comment, "id" | "createdAt"> } }>(QUERIES.comment, { input: { issueId, body } });
+		return data.commentCreate.comment;
 	}
 
 	async move(id: string, status: string) {

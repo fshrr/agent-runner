@@ -29,15 +29,16 @@ class FakeLinear implements Tracker {
 	#post(id: string, body: string, author: string | null) {
 		const comment = { id: `${Math.random()}`, body, createdAt: this.#tick(), author };
 		this.posted.set(id, [...(this.posted.get(id) ?? []), comment]);
-		return comment.createdAt;
+		return comment;
 	}
 	last = (issue: Issue) => this.posted.get(issue.id)?.at(-1)?.body ?? "";
 
 	issues = async (statuses: string[]) => this.all.filter((i) => statuses.includes(i.status)).map((i) => ({ ...i }));
 	status = async (id: string) => this.#find(id).status;
 	comments = async (id: string) => this.posted.get(id) ?? [];
-	// The runner posts with Sam's key, so its comments carry a person's name, just like the real thing.
-	comment = async (id: string, body: string) => this.#post(id, body, "Sam");
+	/** Whose name the runner's comments carry: a person's with their API key, or nobody's with an app. */
+	runnerName: string | null = "Sam";
+	comment = async (id: string, body: string) => this.#post(id, body, this.runnerName);
 	move = async (id: string, status: string) => void (this.#find(id).status = status);
 	upload = async (path: string) => {
 		this.uploads.push(path);

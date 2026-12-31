@@ -567,8 +567,8 @@ export class Runner {
 			this.#d.store.save();
 		};
 		const ask = async (session?: string) => {
-			const all = session ? fresh : (await tracker.comments(job.id)).filter((c) => c.author || c.body.startsWith(MARK));
-			const comments = all.map((c) => `**${c.body.startsWith(MARK) ? "You, earlier" : c.author}:**\n${c.body}`).join("\n\n");
+			const all = session ? fresh : (await tracker.comments(job.id)).filter((c) => c.author || job.ownComments.includes(c.id));
+			const comments = all.map((c) => `**${job.ownComments.includes(c.id) ? "You, earlier" : c.author}:**\n${c.body}`).join("\n\n");
 			const ticket = session ? "" : `## Ticket ${job.key}: ${job.title}\n\n${job.description || "(no description)"}`;
 			const prompt = [instructions, `Save any recordings in ${artifacts}`, ticket, comments && `## ${session ? "New comments" : "Comments"} on the ticket\n\n${comments}`, details]
 				.filter(Boolean)
@@ -619,7 +619,11 @@ export class Runner {
 	#newPrComments = async (job: Job) =>
 		(await this.#d.github.comments((job.pr as NonNullable<Job["pr"]>).number)).filter((c) => c.createdAt > job.seenPrComment && !c.body.startsWith(MARK) && this.#d.config.people.includes(c.author));
 
-	#say = (job: Job, parts: (string | undefined)[]) => this.#d.tracker.comment(job.id, [MARK, ...parts].filter(Boolean).join("\n\n"));
+	#say = async (job: Job, parts: (string | undefined)[]) => {
+		const { id, createdAt } = await this.#d.tracker.comment(job.id, [MARK, ...parts].filter(Boolean).join("\n\n"));
+		job.ownComments.push(id);
+		return createdAt;
+	};
 
 	async #ask(job: Job, message: string | (string | undefined)[], resumeAt: Stage, before?: () => void) {
 		before?.();
@@ -680,6 +684,7 @@ const newJob = (issue: Issue, kind: Job["kind"], approved: boolean, base: string
 	approved,
 	session: previous?.session,
 	seenComment: previous?.seenComment ?? "",
+	ownComments: previous?.ownComments ?? [],
 	seenPrComment: "",
 	plan: "",
 	summary: "",
