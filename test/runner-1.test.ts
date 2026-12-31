@@ -24,7 +24,7 @@ test("a small bug goes from ticket to a reviewed PR to done", async () => {
 	const [first, second] = w.calls("claude-calls.jsonl");
 	assert.match(first.prompt, /Click save\. Nothing happens\./);
 	assert.equal(second.resume, first.session, "the build carries on the same conversation");
-	for (const name of ["LINEAR_API_KEY", "GH_TOKEN"]) assert.ok(!first.env.includes(name), `${name} must not reach Claude`);
+	for (const name of ["LINEAR_API_KEY", "LINEAR_CLIENT_SECRET", "GH_TOKEN"]) assert.ok(!first.env.includes(name), `${name} must not reach Claude`);
 
 	w.put("gh.json", { prs: [{ ...prs[0], state: "MERGED" }], comments });
 	await w.settle();

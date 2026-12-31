@@ -58,29 +58,71 @@ export const QUERIES = {
 	}`,
 };
 
+/** A person's API key, or a Linear app that acts as itself. */
+export type LinearAuth = { key: string } | { clientId: string; clientSecret: string };
+
+/** What the runner needs day to day. Adding statuses needs more, so only setup-linear asks for that. */
+const SCOPES = "read,issues:create,comments:create";
+export const SETUP_SCOPES = "read,write";
+
 const TYPES: Record<string, string> = { ".webm": "video/webm", ".mp4": "video/mp4", ".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif" };
 
 type Page<T> = { nodes: T[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
 
 export class Linear implements Tracker {
 	#url: string;
-	#key: string;
+	#auth: LinearAuth;
+	#scopes: string;
+	#token?: Promise<{ value: string; renewAt: number }>;
 	#team: string;
 	#teamInfo?: Promise<{ id: string; states: Map<string, string> }>;
 
-	constructor(url: string, key: string, team: string) {
+	constructor(url: string, auth: LinearAuth, team: string, scopes = SCOPES) {
 		this.#url = url;
-		this.#key = key;
+		this.#auth = auth;
+		this.#scopes = scopes;
 		this.#team = team;
 	}
 
-	async #query<T>(query: string, variables: object): Promise<T> {
-		const response = await fetch(this.#url, {
+	/** App tokens last 30 days. They are renewed when 90% of that has passed. */
+	async #authorization() {
+		const auth = this.#auth;
+		if ("key" in auth) return auth.key;
+		if (this.#token && (await this.#token).renewAt <= Date.now()) this.#token = undefined;
+		this.#token ??= this.#signIn(auth.clientId, auth.clientSecret).catch((error) => {
+			this.#token = undefined;
+			throw error;
+		});
+		return `Bearer ${(await this.#token).value}`;
+	}
+
+	async #signIn(clientId: string, clientSecret: string) {
+		const response = await fetch(new URL("/oauth/token", this.#url), {
 			method: "POST",
-			headers: { "content-type": "application/json", authorization: this.#key },
-			body: JSON.stringify({ query, variables }),
+			headers: { authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}` },
+			body: new URLSearchParams({ grant_type: "client_credentials", scope: this.#scopes }),
 			signal: AbortSignal.timeout(30_000),
 		});
+		const text = await response.text();
+		if (!response.ok) throw new Error(`Linear refused the app's sign-in (${response.status}): ${text.slice(0, 300)}`);
+		const { access_token, expires_in } = JSON.parse(text) as { access_token: string; expires_in: number };
+		return { value: access_token, renewAt: Date.now() + expires_in * 900 };
+	}
+
+	async #query<T>(query: string, variables: object): Promise<T> {
+		const send = async () =>
+			fetch(this.#url, {
+				method: "POST",
+				headers: { "content-type": "application/json", authorization: await this.#authorization() },
+				body: JSON.stringify({ query, variables }),
+				signal: AbortSignal.timeout(30_000),
+			});
+		let response = await send();
+		// Linear can end an app's token early, so get a new one and try once more.
+		if (response.status === 401 && this.#token) {
+			this.#token = undefined;
+			response = await send();
+		}
 		const text = await response.text();
 		if (!response.ok) throw new Error(`Linear answered ${response.status}: ${text.slice(0, 300)}`);
 		const body = JSON.parse(text) as { data?: T; errors?: { message: string }[] };
@@ -176,6 +218,11 @@ export class Linear implements Tracker {
 				throw error;
 			});
 		return this.#teamInfo;
+	}
+
+	/** Who Linear thinks this is. */
+	async whoami() {
+		return (await this.#query<{ viewer: { name: string } }>("query Viewer { viewer { name } }", {})).viewer.name;
 	}
 
 	async missingStatuses(names: string[]) {

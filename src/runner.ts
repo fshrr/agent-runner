@@ -567,7 +567,7 @@ export class Runner {
 			this.#d.store.save();
 		};
 		const ask = async (session?: string) => {
-			const all = session ? fresh : (await tracker.comments(job.id)).filter((c) => c.author);
+			const all = session ? fresh : (await tracker.comments(job.id)).filter((c) => c.author || c.body.startsWith(MARK));
 			const comments = all.map((c) => `**${c.body.startsWith(MARK) ? "You, earlier" : c.author}:**\n${c.body}`).join("\n\n");
 			const ticket = session ? "" : `## Ticket ${job.key}: ${job.title}\n\n${job.description || "(no description)"}`;
 			const prompt = [instructions, `Save any recordings in ${artifacts}`, ticket, comments && `## ${session ? "New comments" : "Comments"} on the ticket\n\n${comments}`, details]

@@ -10,12 +10,20 @@ import { Linear } from "../src/linear.ts";
 
 const seen: { url?: string; auth?: string; body: string; type?: string }[] = [];
 let base = "";
+let tokens = 0;
+let lifetime = 30 * 86_400;
+let revoked = "";
 const issue = (n: number) => ({ id: `i${n}`, identifier: `T-${n}`, title: "x", description: null, url: "u", priority: 0, createdAt: "2026-01-01", state: { name: "Needs Plan" }, labels: { nodes: [{ name: "Bug" }] }, inverseRelations: { nodes: [{ type: "blocks", issue: { id: "open", state: { type: "started" } } }, { type: "blocks", issue: { id: "finished", state: { type: "completed" } } }, { type: "related", issue: { id: "other", state: { type: "started" } } }] } });
 const server = createServer(async (request, response) => {
 	let body = "";
 	for await (const chunk of request) body += chunk;
 	seen.push({ url: request.url, auth: request.headers.authorization, body, type: request.headers["content-type"] });
 	if (request.method === "PUT") return void response.end();
+	if (request.url === "/oauth/token") {
+		tokens++;
+		return void response.end(JSON.stringify({ access_token: `token${tokens}`, expires_in: lifetime }));
+	}
+	if (request.headers.authorization === revoked) return void response.writeHead(401).end();
 	const { query, variables } = JSON.parse(body);
 	const data = query.includes("query Issues")
 		? { issues: { nodes: [issue(variables.after ? 2 : 1)], pageInfo: { hasNextPage: !variables.after, endCursor: "next" } } }
@@ -29,7 +37,7 @@ const server = createServer(async (request, response) => {
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 after(() => server.close());
-const linear = new Linear(base, "key", "T");
+const linear = new Linear(base, { key: "key" }, "T");
 
 test("reads every page of tickets", async () => {
 	const issues = await linear.issues(["Needs Plan"], ["Bug"]);
@@ -50,6 +58,25 @@ test("uploads a recording without sending the Linear key to the file store", asy
 	writeFileSync(file, "video");
 	assert.equal(await linear.upload(file), "https://asset");
 	assert.deepEqual([seen.at(-1)?.url, seen.at(-1)?.type, seen.at(-1)?.body, seen.at(-1)?.auth], ["/put", "video/webm", "video", undefined]);
+});
+
+test("signs in as an app once, and again when the token is ending or refused", async () => {
+	const app = new Linear(base, { clientId: "id", clientSecret: "secret" }, "T");
+	const auth = async () => {
+		await app.issues(["Needs Plan"], ["Bug"]);
+		return seen.at(-1)?.auth;
+	};
+	assert.deepEqual([await auth(), await auth()], ["Bearer token1", "Bearer token1"]);
+	const signIn = seen.find((s) => s.url === "/oauth/token");
+	assert.equal(signIn?.auth, `Basic ${Buffer.from("id:secret").toString("base64")}`);
+	assert.deepEqual(Object.fromEntries(new URLSearchParams(signIn?.body)), { grant_type: "client_credentials", scope: "read,issues:create,comments:create" });
+
+	revoked = "Bearer token1";
+	assert.deepEqual([await auth(), await auth()], ["Bearer token2", "Bearer token2"]);
+
+	revoked = "Bearer token2";
+	lifetime = 0;
+	assert.notEqual(await auth(), await auth());
 });
 
 test("rejects a config with a typo, and matches risky files", () => {

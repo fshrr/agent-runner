@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { join, matchesGlob } from "node:path";
+import type { LinearAuth } from "./linear.ts";
 
 /**
  * How to run a ticket's own copy of the app. In every setting, {port} becomes a free port and {database} the address
@@ -97,7 +98,8 @@ export const riskyFiles = (files: string[], globs: string[]) => files.filter((f)
 export type Machine = {
 	home: string;
 	gitUrl: string;
-	linearKey: string;
+	/** Missing on the demo machine, which has no business with Linear. */
+	linear?: LinearAuth;
 	linearUrl: string;
 	configPath?: string;
 	/** A Postgres on this machine where the runner may create and drop databases. Never a shared one. */
@@ -123,6 +125,11 @@ export function machineFromEnv({ linear = true } = {}, env = process.env): Machi
 		if (!value) throw new Error(`${name} is not set. See runner.env.example`);
 		return value;
 	};
+	const linearAuth = (): LinearAuth => {
+		if (env.LINEAR_CLIENT_ID || env.LINEAR_CLIENT_SECRET) return { clientId: need("LINEAR_CLIENT_ID"), clientSecret: need("LINEAR_CLIENT_SECRET") };
+		if (env.LINEAR_API_KEY) return { key: env.LINEAR_API_KEY };
+		throw new Error("Set LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET, or LINEAR_API_KEY. See runner.env.example");
+	};
 	const home = env.AGENT_RUNNER_HOME ?? join(homedir(), ".agent-runner");
 	const agents = Number(env.AGENT_RUNNER_AGENTS ?? 1);
 	return {
@@ -132,7 +139,7 @@ export function machineFromEnv({ linear = true } = {}, env = process.env): Machi
 		totalAgents: Number(env.AGENT_RUNNER_TOTAL_AGENTS ?? agents),
 		statusDir: env.AGENT_RUNNER_STATUS ?? home,
 		gitUrl: need("AGENT_RUNNER_GIT_URL"),
-		linearKey: linear ? need("LINEAR_API_KEY") : "",
+		linear: linear ? linearAuth() : undefined,
 		linearUrl: env.LINEAR_API_URL ?? "https://api.linear.app/graphql",
 		configPath: env.AGENT_RUNNER_CONFIG,
 		postgresUrl: env.AGENT_RUNNER_POSTGRES_URL,

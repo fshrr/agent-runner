@@ -2,7 +2,7 @@
 
 **In place**
 
-- Claude and Codex are started without the Linear key or GitHub token. The runner does all pushing, PRs and ticket changes itself.
+- Claude and Codex are started without the Linear sign-in or GitHub token. The runner does all pushing, PRs and ticket changes itself.
 - Claude can only run the commands in the project's `allowedTools`. Codex reviews in a read-only sandbox.
 - The project's settings are read from the default branch, so a ticket's own changes can't loosen them.
 - Files matching `risky` need a person's approval, checked again on the finished code.

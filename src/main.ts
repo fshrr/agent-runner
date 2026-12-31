@@ -10,7 +10,7 @@ import { Demos } from "./demos.ts";
 import { exec } from "./exec.ts";
 import { Git } from "./git.ts";
 import { GitHub } from "./github.ts";
-import { Linear } from "./linear.ts";
+import { Linear, SETUP_SCOPES } from "./linear.ts";
 import { Runner } from "./runner.ts";
 import { modified, Shared } from "./shared.ts";
 import { statusPage, webhooks } from "./server.ts";
@@ -30,14 +30,14 @@ const HELP = `agent-runner <command>
   webhooks        Receive webhooks and tell the runners to check now
   status-page     Show every project's agents on one page`;
 
-async function load(linear = true) {
+async function load({ linear = true, scopes }: { linear?: boolean; scopes?: string } = {}) {
 	const machine = machineFromEnv({ linear });
 	const git = new Git(machine.home, machine.gitUrl);
 	await git.fetch();
 	// Read from the default branch, so a ticket's own changes can't loosen the rules it runs under.
 	const text = machine.configPath ? await readFile(machine.configPath, "utf8") : await git.show("origin/HEAD", "agent-runner.json");
 	const config = parseRepoConfig(text);
-	const tracker = new Linear(machine.linearUrl, machine.linearKey, config.linearTeam);
+	const tracker = new Linear(machine.linearUrl, machine.linear ?? { key: "" }, config.linearTeam, scopes);
 	return { machine, git, config, tracker, github: new GitHub(config.github), agents: new Agents(machine, config) };
 }
 
@@ -91,7 +91,7 @@ async function run(once: boolean) {
 }
 
 async function demos() {
-	const { machine, git, github, config } = await load(false);
+	const { machine, git, github, config } = await load({ linear: false });
 	const env = process.env;
 	if (!env.DEMO_URL) throw new Error("DEMO_URL is not set, for example https://{name}.your-tailnet.ts.net");
 	const options = { home: machine.home, urlTemplate: env.DEMO_URL, max: Number(env.DEMO_MAX ?? 8), quietMinutes: Number(env.DEMO_QUIET_MINUTES ?? 2) };
@@ -118,6 +118,10 @@ async function doctor() {
 	if (process.platform === "linux") await check("Codex can use its read-only sandbox", command("codex", ["sandbox", "--", "true"], "this machine blocks user namespaces: see docs/security.md"));
 	await check("Git knows who commits", command("git", ["config", "user.email"], "set git config user.name and user.email"));
 	await check("The repo and its agent-runner.json can be read", async () => void (await load()));
+	await check("Linear is signed in", async () => {
+		console.log(`  Linear knows the runner as "${await (await load()).tracker.whoami()}"`);
+		return undefined;
+	});
 	await check("Linear has the statuses", async () => {
 		const { tracker, config } = await load();
 		const missing = await tracker.missingStatuses(Object.values(config.statuses));
@@ -132,7 +136,7 @@ async function doctor() {
 }
 
 async function setupLinear() {
-	const { tracker, config } = await load();
+	const { tracker, config } = await load({ scopes: SETUP_SCOPES });
 	const missing = await tracker.missingStatuses(Object.values(config.statuses));
 	for (const name of missing) {
 		await tracker.addStatus(name);

@@ -16,7 +16,7 @@ test("the commands work from a terminal", async () => {
 	const server = createServer((_, response) => response.end(JSON.stringify({ data: { issues: { nodes: [], pageInfo: { hasNextPage: false } } } })));
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const home = join(w.dir, "cli-home");
-	const env = { ...process.env, AGENT_RUNNER_HOME: home, AGENT_RUNNER_GIT_URL: `${w.dir}/remote.git`, LINEAR_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+	const env = { ...process.env, LINEAR_CLIENT_SECRET: "", AGENT_RUNNER_HOME: home, AGENT_RUNNER_GIT_URL: `${w.dir}/remote.git`, LINEAR_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 	const cli = (...args: string[]) =>
 		new Promise<{ code: number; out: string }>((resolve) =>
 			execFile(process.execPath, [join(import.meta.dirname, "../src/main.ts"), ...args], { env }, (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, out: stdout + stderr })),

@@ -57,7 +57,7 @@ export function world(overrides: Partial<RepoConfig> = {}, machineOverrides: Par
 		chmodSync(join(bin, name), 0o755);
 	}
 	process.env.PATH = `${bin}:${originalPath}`;
-	Object.assign(process.env, { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t.test", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t.test", LINEAR_API_KEY: "secret", GH_TOKEN: "secret" });
+	Object.assign(process.env, { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t.test", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t.test", LINEAR_API_KEY: "secret", LINEAR_CLIENT_SECRET: "secret", GH_TOKEN: "secret" });
 
 	const seed = join(dir, "seed");
 	mkdirSync(join(seed, "src"), { recursive: true });
@@ -76,7 +76,7 @@ export function world(overrides: Partial<RepoConfig> = {}, machineOverrides: Par
 	put("gh.json", { prs: [], comments: [] });
 
 	const home = join(dir, "home");
-	const machine: Machine = { home, gitUrl: join(dir, "remote.git"), linearKey: "secret", linearUrl: "", postgresUrl: "postgresql://agent@localhost:5432/postgres", pollSeconds: 1, stepMinutes: 1, agents: 1, totalAgents: 1, statusDir: home, ...machineOverrides };
+	const machine: Machine = { home, gitUrl: join(dir, "remote.git"), linear: { key: "secret" }, linearUrl: "", postgresUrl: "postgresql://agent@localhost:5432/postgres", pollSeconds: 1, stepMinutes: 1, agents: 1, totalAgents: 1, statusDir: home, ...machineOverrides };
 	const config = { ...parseRepoConfig(JSON.stringify({ github: "o/r", linearTeam: "T", people: ["sam", "alex"] })), risky: ["src/auth/**"], agentEnv: ["PATH"], ...overrides };
 	const linear = new FakeLinear();
 	let time = 0;
