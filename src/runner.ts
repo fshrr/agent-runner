@@ -14,7 +14,7 @@ import { skill as skillText } from "./skills.ts";
 import type { HandPr, Job, Stage, Store } from "./store.ts";
 
 /** Comes just before a plan in a ticket comment, so the whats-next skill can find it. */
-const PLAN_MARK = "## Plan";
+const PLAN_MARK = "**Plan**";
 const MAX_ATTEMPTS = 3;
 /** Most times to open the app for one version of the work before asking a person. */
 const MAX_CHECKS = 5;
@@ -368,28 +368,25 @@ export class Runner {
 	async #plan(job: Job, signal: AbortSignal) {
 		const { output } = await this.#claude<Plan>(job, "plan-feature", job.plan && `## The plan so far\n\n${job.plan}`, PLAN, signal);
 		if (output.outcome === "needs_info") return this.#ask(job, [ask(output.questions)], "plan", { about: aboutOf(output.questions) });
-		job.plan = output.plan;
-		job.about = output.about;
-		job.files = output.files;
+		keepPlan(job, output);
 		this.#go(job, "review_plan");
 	}
 
 	async #reviewPlan(job: Job, signal: AbortSignal) {
 		const cwd = await this.#copy(job, signal);
 		const review = await this.#d.agents.review({ name: `${job.key}-plan`, cwd, signal, context: `## The ticket: ${job.title}\n\n${job.description}\n\n## The plan\n\n${job.plan}` });
-		let questions: Question[] = [];
 		const risky = () => this.#uncleared(job, job.files ?? []);
 		if (review.findings.length > 0) {
 			const points = review.findings.map((f) => describe(f)).join("\n\n");
-			const { output } = await this.#claude<Plan>(job, "plan-feature", `## Your plan\n\n${job.plan}\n\n## What Codex said about it\n\nUse what's right. In the plan, list anything you disagree with and why, under "Still disputed".\n\n${points}`, PLAN, signal);
-			questions = output.questions;
-			if (output.plan) Object.assign(job, { plan: output.plan, about: output.about, files: output.files });
+			const { output } = await this.#claude<Plan>(job, "plan-feature", `## Your plan\n\n${job.plan}\n\n## What Codex said about it\n\nUse what's right. If you disagree with a point and it matters to whoever approves the plan, ask about it as a question. Don't mention the review in the plan.\n\n${points}`, PLAN, signal);
+			if (output.plan) keepPlan(job, output);
+			else job.questions = output.questions;
 		}
 		if (job.approved && risky().length === 0) {
-			await this.#say(job, [PLAN_MARK, job.plan]);
+			await this.#say(job, [PLAN_MARK, bullets(job.changes), details(job.plan)]);
 			return this.#go(job, "build");
 		}
-		await this.#ask(job, [PLAN_MARK, job.plan, risky().length ? needsApproval(risky()) : "", ask(questions), approve(this.#d.config)], "plan", { about: [job.about ?? "business", ...aboutOf(questions)], files: risky() });
+		await this.#ask(job, [PLAN_MARK, bullets(job.changes), risky().length ? needsApproval(risky()) : "", ask(job.questions ?? []), details(job.plan), approve(this.#d.config)], "plan", { about: [job.about ?? "business", ...aboutOf(job.questions ?? [])], files: risky() });
 	}
 
 	async #build(job: Job, signal: AbortSignal) {
@@ -709,6 +706,8 @@ export class Runner {
 		return existing;
 	}
 }
+
+const keepPlan = (job: Job, { plan, changes, about, files, questions }: Plan) => Object.assign(job, { plan, changes, about, files, questions });
 
 const newJob = (issue: Issue, kind: Job["kind"], approved: boolean, base: string, previous?: Job): Job => ({
 	kind,

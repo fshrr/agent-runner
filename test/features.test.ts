@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { build, finding, plan, triage, world } from "./world.ts";
+import { build, finding, plan, question, triage, world } from "./world.ts";
 
 const feature = { labels: ["Feature"] };
 
@@ -11,7 +11,7 @@ test("a feature is planned, reviewed by Codex, approved, then built from the pla
 	w.put("codex.json", [finding("Misses a case")]);
 	await w.settle();
 	assert.equal(issue.status, "Needs Input");
-	assert.match(w.linear.last(issue), /## Plan\n\nBetter plan\./);
+	assert.match(w.linear.last(issue), /\*\*Plan\*\*\n\n- Settings get a name\.\n\n\+\+\+ Details\n\nBetter plan\.\n\n\+\+\+\n\nApprove/);
 	assert.match(w.calls("codex-calls.jsonl")[0].prompt, /reviewing the plan for a feature[\s\S]*First plan/);
 	assert.match(w.calls("claude-calls.jsonl")[1].prompt, /Misses a case/);
 
@@ -27,6 +27,14 @@ test("a feature is planned, reviewed by Codex, approved, then built from the pla
 	assert.match(w.calls("claude-calls.jsonl")[3].prompt, /Build the feature[\s\S]*Third plan/);
 	assert.match(w.get("gh.json").prs[0].title, /^feat: /);
 	assert.equal(issue.status, "In Review");
+});
+
+test("a plan's questions are asked even when Codex has nothing to add", async () => {
+	const w = world();
+	const issue = w.linear.add("T-1", feature);
+	w.put("claude.json", [plan("The plan.", "ready", { questions: [question("Which colour?")] })]);
+	await w.settle();
+	assert.match(w.linear.last(issue), /Which colour\?[\s\S]*Details[\s\S]*The plan\./);
 });
 
 test("a feature with open questions asks before planning", async () => {

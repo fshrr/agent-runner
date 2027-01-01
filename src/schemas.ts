@@ -36,10 +36,11 @@ export const TRIAGE = object({
 	questions: questions("What a person needs to decide. Empty if nothing"),
 });
 
-export type Plan = { outcome: "ready" | "needs_info"; plan: string; about: Question["about"]; files: string[]; questions: Question[] };
+export type Plan = { outcome: "ready" | "needs_info"; changes: string[]; plan: string; about: Question["about"]; files: string[]; questions: Question[] };
 export const PLAN = object({
 	outcome: { type: "string", enum: ["ready", "needs_info"] },
-	plan: text("The full plan in Markdown. Empty if you need answers first"),
+	changes: list("What will be different for the people using it, and any decision they might not expect, in up to six short points. This is all most people read before they approve"),
+	plan: text("The full plan in Markdown, folded away under those points. Empty if you need answers first"),
 	about,
 	files: list("Repo paths you expect to change"),
 	questions: questions("Decisions only a person can make. Empty if nothing"),

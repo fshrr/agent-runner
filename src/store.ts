@@ -51,7 +51,9 @@ export type Job = {
 	/** Files the plan expects to change. */
 	files?: string[];
 	summary: string;
-	/** What the PR changes, for its description. */
+	/** What a plan still needs a person to decide. */
+	questions?: Question[];
+	/** What the plan, and later the PR, changes. */
 	changes: string[];
 	/** Whether the video of the bug is already on the ticket. */
 	shown: boolean;
