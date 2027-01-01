@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { address, build, finding, triage, world } from "./world.ts";
+import { address, build, finding, question, triage, world } from "./world.ts";
 
 const branch = "agent/t-1";
 
 test("a small bug goes from ticket to a reviewed PR to done", async () => {
 	const w = world();
 	const issue = w.linear.add("T-1");
-	w.put("claude.json", [{ ...triage("fix_now", { recordings: ["$ARTIFACTS/a.webm", "/etc/hosts"] }), record: "a.webm" }, build()]);
+	w.put("claude.json", [{ ...triage("fix_now", { video: "$ARTIFACTS/a.webm" }), record: "a.webm" }, build()]);
 	await w.settle();
 
 	assert.equal(issue.status, "In Review");
@@ -15,10 +15,9 @@ test("a small bug goes from ticket to a reviewed PR to done", async () => {
 	const { prs, comments } = w.get("gh.json");
 	assert.equal(prs.length, 1);
 	assert.match(prs[0].body, /Fixes T-1/);
-	assert.equal(comments.length, 1);
-	assert.match(comments[0].body, /Codex review of/);
+	assert.equal(comments.length, 0, "nothing to say when Codex found nothing");
 	assert.equal(w.calls("codex-calls.jsonl")[0].head, w.git("rev-parse", branch), "the pushed code is the reviewed code");
-	assert.equal(w.linear.uploads.length, 1, "files outside the ticket's folder are not uploaded");
+	assert.equal(w.linear.uploads.length, 1, "one video");
 	assert.ok(w.linear.posted.get(issue.id)?.some((c) => c.body.includes("![Recording](https://linear.test/video)")));
 
 	const [first, second] = w.calls("claude-calls.jsonl");
@@ -38,7 +37,7 @@ test("saying something is fixed without changing it leaves the finding open", as
 	w.put("claude.json", [triage(), build(), address("fixed")]);
 	w.put("codex.json", [finding()]);
 	await w.settle();
-	assert.match(w.get("gh.json").comments[0].body, /Still raised by Codex on this version[\s\S]*It breaks when empty/);
+	assert.match(w.get("gh.json").comments[0].body, /Codex raised these and they aren't fixed[\s\S]*It breaks when empty/);
 });
 
 test("a step that keeps failing asks for help, and a reply retries it", async () => {
@@ -66,4 +65,30 @@ test("a ticket someone takes back is left alone", async () => {
 	await w.settle();
 	assert.equal(w.stage("T-1"), "stopped");
 	assert.equal(issue.status, "Canceled");
+});
+
+test("a video from outside the ticket's folder is not uploaded", async () => {
+	const w = world();
+	w.linear.add("T-1");
+	w.put("claude.json", [triage("fix_now", { video: "/etc/hosts" }), build()]);
+	await w.settle();
+	assert.equal(w.linear.uploads.length, 0);
+});
+
+test("business decisions go to everyone, technical ones only to the technical person", async () => {
+	const ask = async (...args: Parameters<typeof triage>) => {
+		const w = world();
+		const issue = w.linear.add("T-1");
+		w.put("claude.json", [triage(...args)]);
+		await w.settle();
+		assert.equal(issue.status, "Needs Input");
+		return w.linear.last(issue);
+	};
+	assert.equal(
+		await ask("needs_info", { questions: [question("Keep the name?")] }),
+		"@sam @alex\n\n**Couldn't reproduce**\n\n1. Click save. Nothing happens.\n\n**Question:** Keep the name?\n\n1. The first.\n2. The second.\n\nI'd pick 1.",
+	);
+	assert.match(await ask("needs_approval", { risk: "It changes who can sign in." }), /^@sam\n\n\*\*Fix\*\*\n\n- Save works again\.\n\nIt changes who can sign in\.\n\nApprove: move to \*\*Agent Ready\*\*\.$/);
+	assert.match(await ask("needs_approval", { about: "business" }), /^@sam @alex\n/);
+	assert.match(await ask("fix_now", { about: "business", files: ["src/auth/login.ts"] }), /^@sam\n[\s\S]*changes `src\/auth\/login\.ts`/);
 });

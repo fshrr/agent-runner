@@ -31,7 +31,7 @@ A ticket that depends on another one's open PR is built on top of it, as a stack
 | Answer or ask for changes | Comment on the ticket or the PR |
 | Take a ticket back | Move it to any other status, such as Backlog |
 
-Comments the runner writes start with **agent-runner**. It never merges or deploys.
+The runner only comments when there is something to see or decide, and mentions the people in `ping` when it needs a decision. It never merges or deploys. What it writes, and how it records videos, is set by the `agent-updates`, `record-browser` and `unslop` skills in `plugin/skills`, which it adds to every step that needs them. `src/messages.ts` lays out the comments.
 
 ## Where it runs
 

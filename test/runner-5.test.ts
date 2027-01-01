@@ -9,8 +9,8 @@ test("a disagreement is shown once for a person to decide", async () => {
 	w.put("codex.json", [finding()]);
 	await w.settle();
 	const { body } = w.get("gh.json").comments[0];
-	assert.match(body, /Claude disagrees, so please decide[\s\S]*It can never be empty/);
-	assert.doesNotMatch(body, /Still raised/);
+	assert.match(body, /Codex raised these and Claude disagrees[\s\S]*It can never be empty/);
+	assert.doesNotMatch(body, /aren't fixed/);
 });
 
 test("usage limits wait for the reset and don't count against the ticket", async () => {

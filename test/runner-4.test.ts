@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { MARK } from "../src/messages.ts";
 import { address, build, finding, triage, world } from "./world.ts";
 
 const branch = "agent/t-1";
@@ -14,7 +15,7 @@ test("review fixes are reviewed again before the PR opens", async () => {
 	const reviews = w.calls("codex-calls.jsonl");
 	assert.equal(reviews.length, 2);
 	assert.equal(reviews[1].head, w.git("rev-parse", branch));
-	assert.match(w.get("gh.json").comments[0].body, /Fixed before this PR was opened or updated[\s\S]*Missing check/);
+	assert.equal(w.get("gh.json").comments.length, 0, "a settled finding isn't worth reading about");
 });
 
 test("comments on the PR carry on the conversation, and only from the right people", async () => {
@@ -38,7 +39,7 @@ test("comments on the PR carry on the conversation, and only from the right peop
 	assert.doesNotMatch(call.prompt, /Delete everything/);
 	assert.equal(w.git("show", `${branch}:src/save.txt`), "blue");
 	assert.equal(w.calls("codex-calls.jsonl").at(-1).head, w.git("rev-parse", branch));
-	assert.equal(w.get("gh.json").comments.filter((c: { body: string }) => c.body.includes("Codex review of")).length, 1, "one summary, kept up to date");
+	assert.equal(w.get("gh.json").comments.filter((c: { body: string }) => c.body.startsWith(MARK)).length, 1, "one answer to the comment");
 });
 
 test("stop ends the running step and asks before carrying on", async () => {

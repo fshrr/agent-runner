@@ -50,7 +50,7 @@ test("each stack gets one demo, from its top, using main's compose file", async 
 		assert.deepEqual(Object.keys(call.env).sort(), ["DEMO_FILES", "DEMO_NAME", "DEMO_SOURCE", "DEMO_URL"], "no keys reach the demo");
 	}
 	const { comments } = w.get("gh.json");
-	assert.match(comments.find((c: { pr: number }) => c.pr === 2).body, /https:\/\/app-pr-2\.tail\.ts\.net[\s\S]*Sign in as test[\s\S]*whole stack: #1/);
+	assert.match(comments.find((c: { pr: number }) => c.pr === 2).body, /https:\/\/app-pr-2\.tail\.ts\.net[\s\S]*Sign in as test[\s\S]*Includes #1/);
 	assert.match(comments.find((c: { pr: number }) => c.pr === 3).body, /didn't start[\s\S]*build failed/);
 });
 

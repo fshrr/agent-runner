@@ -1,6 +1,6 @@
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Check, Response } from "./schemas.ts";
+import type { Check, Question, Response } from "./schemas.ts";
 
 export type Stage =
 	| "triage" // Claude reproduces the bug and proposes a fix
@@ -43,9 +43,13 @@ export type Job = {
 	/** Newest PR comment Claude has been given. */
 	seenPrComment: string;
 	plan: string;
+	/** Whether the plan is a business or a technical decision. */
+	about?: Question["about"];
 	summary: string;
-	testing: string;
-	recordings: string[];
+	/** What the PR changes, for its description. */
+	changes: string[];
+	/** Whether the video of the bug is already on the ticket. */
+	shown: boolean;
 	fixRounds: number;
 	/** What went wrong on the open PR and needs repairing. */
 	trouble: { conflicts: boolean; checks: { name: string; jobId?: string }[] };
@@ -54,10 +58,9 @@ export type Job = {
 	repairs: number;
 	responses: Response[];
 	unresolved: string[];
-	reviewSummary: string;
 	reviewedSha?: string;
 	/** What Claude saw in the running app, and the code it was looking at. */
-	check?: Pick<Check, "outcome" | "summary"> & { sha: string };
+	check?: Omit<Check, "video"> & { sha: string; video?: string };
 	checkRounds: number;
 	pr?: { number: number; url: string; summaryComment?: number };
 	attempts: number;

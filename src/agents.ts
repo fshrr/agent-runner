@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { agentEnv, type Machine, type RepoConfig } from "./config.ts";
 import { exec, tail, UnavailableError } from "./exec.ts";
 import { REVIEW, type Review } from "./schemas.ts";
+import { skill } from "./skills.ts";
 
 const SIGNED_OUT = /failed to authenticate|not logged in|please run \/login|invalid api key|401 unauthorized/i;
 
@@ -93,6 +94,7 @@ export class Agents {
 		await writeFile(schema, JSON.stringify(REVIEW));
 		await rm(out, { force: true });
 		const instructions = await readFile(join(import.meta.dirname, "..", "prompts", call.base ? "codex-review.md" : "review-plan.md"), "utf8");
+		const writing = await skill("unslop");
 		const args = ["exec", "--sandbox=read-only", "--ephemeral", "--color=never", "--output-schema", schema, "--output-last-message", out, "-C", call.cwd];
 		if (this.#machine.codexModel) args.push("--model", this.#machine.codexModel);
 
@@ -100,7 +102,7 @@ export class Agents {
 		const result = await exec("codex", [...args, "-"], {
 			cwd: call.cwd,
 			env: agentEnv(this.#machine.home, ["CODEX_HOME"]),
-			input: [instructions, call.base && `Review the output of: git diff ${call.base}...HEAD`, call.context].filter(Boolean).join("\n\n"),
+			input: [instructions, call.base && `Review the output of: git diff ${call.base}...HEAD`, call.context, writing].filter(Boolean).join("\n\n"),
 			signal: call.signal,
 			timeoutMs: this.#machine.stepMinutes * 60_000,
 			onLine: write,

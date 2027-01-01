@@ -26,6 +26,8 @@ export type RepoConfig = {
 	statuses: { queue: string; input: string; ready: string; working: string; review: string; done: string };
 	/** GitHub logins whose PR comments can start work. */
 	people: string[];
+	/** Linear profile links of who to mention when a decision is needed. Technical ones are about code, security or infrastructure. */
+	ping: { business: string[]; technical: string[] };
 	/** Shell commands run once in each new copy of the code. */
 	setup: string[];
 	/** Shell commands that must pass before Codex reviews. */
@@ -66,6 +68,7 @@ const DEFAULTS: Omit<RepoConfig, "github" | "linearTeam" | "people"> = {
 		review: "In Review",
 		done: "Done",
 	},
+	ping: { business: [], technical: [] },
 	setup: [],
 	checks: [],
 	checkEnv: {},
@@ -89,7 +92,7 @@ export function parseRepoConfig(text: string): RepoConfig {
 	if (unknown.length) throw new Error(`agent-runner.json: unknown setting ${unknown.join(", ")}`);
 	if (raw.app && (!raw.app.start || !raw.app.url)) throw new Error('agent-runner.json: "app" needs "start" and "url"');
 	const app = raw.app && { prepare: [], env: {}, notes: "", ...raw.app };
-	return { ...DEFAULTS, ...raw, app, statuses: { ...DEFAULTS.statuses, ...raw.statuses } } as RepoConfig;
+	return { ...DEFAULTS, ...raw, app, statuses: { ...DEFAULTS.statuses, ...raw.statuses }, ping: { ...DEFAULTS.ping, ...raw.ping } } as RepoConfig;
 }
 
 export const riskyFiles = (files: string[], globs: string[]) => files.filter((f) => globs.some((g) => matchesGlob(f, g)));

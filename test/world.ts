@@ -78,7 +78,7 @@ export function world(overrides: Partial<RepoConfig> = {}, machineOverrides: Par
 
 	const home = join(dir, "home");
 	const machine: Machine = { home, gitUrl: join(dir, "remote.git"), linear: { key: "secret" }, linearUrl: "", postgresUrl: "postgresql://agent@localhost:5432/postgres", pollSeconds: 1, stepMinutes: 1, agents: 1, totalAgents: 1, statusDir: home, ...machineOverrides };
-	const config = { ...parseRepoConfig(JSON.stringify({ github: "o/r", linearTeam: "T", people: ["sam", "alex"] })), risky: ["src/auth/**"], agentEnv: ["PATH"], ...overrides };
+	const config = { ...parseRepoConfig(JSON.stringify({ github: "o/r", linearTeam: "T", people: ["sam", "alex"] })), risky: ["src/auth/**"], ping: { business: ["@sam", "@alex"], technical: ["@sam"] }, agentEnv: ["PATH"], ...overrides };
 	const linear = new FakeLinear();
 	let time = 0;
 	const lines: string[] = [];
@@ -120,9 +120,10 @@ export const app = {
 	env: { DATABASE_URL: "{database}" },
 	notes: "Sign in as test@local.",
 };
-export const check = (outcome = "works", files?: Record<string, string>, extra = {}) => ({ visit: true, files, commit: files && "fix again", output: { outcome, summary: "I clicked save.", recordings: [], ...extra } });
-export const triage = (outcome = "fix_now", extra = {}) => ({ output: { outcome, summary: "I saw it happen.", cause: "src/save.txt:1", plan: "Change one word.", files: ["src/save.txt"], questions: [], recordings: [], ...extra } });
-export const plan = (text = "Do it.", outcome = "ready") => ({ output: { outcome, summary: "You can save.", plan: text, files: [], questions: outcome === "ready" ? [] : ["Which page?"] } });
-export const build = (files: Record<string, string> = { "src/save.txt": "fixed\n" }, extra = {}) => ({ files, commit: "fix it", output: { outcome: "done", summary: "Save works.", testing: "Ran the test.", questions: [], recordings: [], ...extra } });
-export const address = (action: string, files?: Record<string, string>, reply = "because") => ({ files, commit: files && "address it", output: { summary: "Dealt with it.", responses: [{ title: "Missing check", action, reply }] } });
+export const check = (outcome = "works", files?: Record<string, string>, extra = {}) => ({ visit: true, files, commit: files && "fix again", output: { outcome, steps: ["Click save. It saves."], video: "", untested: [], problem: "", ...extra } });
+export const triage = (outcome = "fix_now", extra = {}) => ({ output: { outcome, steps: ["Click save. Nothing happens."], video: "", note: "", cause: "src/save.txt:1", plan: "Change one word.", approach: ["Save works again."], risk: "", about: "technical", files: ["src/save.txt"], questions: [], ...extra } });
+export const question = (text: string, about = "business") => ({ question: text, options: ["The first.", "The second."], about });
+export const plan = (text = "Do it.", outcome = "ready") => ({ output: { outcome, plan: text, about: "business", files: [], questions: outcome === "ready" ? [] : [question("Which page?")] } });
+export const build = (files: Record<string, string> = { "src/save.txt": "fixed\n" }, extra = {}) => ({ files, commit: "fix it", output: { outcome: "done", summary: "One word was wrong.", changes: ["Save works."], problem: "", questions: [], ...extra } });
+export const address = (action: string, files?: Record<string, string>, reply = "because") => ({ files, commit: files && "address it", output: { responses: [{ title: "Missing check", action, reply }] } });
 export const finding = (title = "Missing check") => ({ summary: "One problem.", findings: [{ title, file: "src/save.txt", line: 1, explanation: "It breaks when empty." }] });

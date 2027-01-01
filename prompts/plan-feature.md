@@ -8,8 +8,8 @@ Write the plan in Markdown, for a reader who knows the product but may not read 
 
 - **What changes** for the people using it, first
 - **How it works:** a Mermaid diagram when there are several steps, screens or systems
-- **Decisions** you made, with a short reason each
-- **Not included**
+- **Decisions** you made, with a short reason each. Leave out the ones nobody would question
+- **Not included**, only if someone might expect it
 - **How it will be built:** the steps, the files, and any change to the database
 - **How we'll know it works:** a checklist of things someone can try in the app
 

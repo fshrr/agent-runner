@@ -4,6 +4,7 @@ Report only problems worth stopping for:
 
 - bugs, and cases where it breaks something that works today
 - security problems, such as missing permission checks or leaked private data
+- a database change that loses data, or breaks the version that is still running while it's deployed
 - a fix that hides the symptom but leaves the cause
 - missing tests for the behaviour being changed
 - broken rules from the repo's AGENTS.md

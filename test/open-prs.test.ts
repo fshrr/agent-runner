@@ -43,7 +43,7 @@ test("after too many repairs it asks, and a reply starts it again", async () => 
 	w.put("claude.json", [address("fixed", { "src/save.txt": "2\n" })]);
 	await w.settle();
 	assert.equal(issue.status, "Needs Input");
-	assert.match(w.linear.last(issue), /still has failing checks after 1 repairs/);
+	assert.match(w.linear.last(issue), /still has failing checks\*\* after 1 repairs/);
 	w.pr(1, { checks: [] });
 	w.linear.say(issue, "Check the timezone");
 	w.put("claude.json", [address("fixed", { "src/save.txt": "3\n" })]);

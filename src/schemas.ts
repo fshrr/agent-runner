@@ -2,53 +2,77 @@ const object = (properties: Record<string, object>) => ({ type: "object", additi
 const text = (description: string) => ({ type: "string", description });
 const list = (description: string) => ({ type: "array", items: { type: "string" }, description });
 
-export type Triage = { outcome: "fix_now" | "needs_approval" | "needs_info" | "not_a_bug"; summary: string; cause: string; plan: string; files: string[]; questions: string[]; recordings: string[] };
+const about = {
+	type: "string",
+	enum: ["business", "technical"],
+	description: "business: what the product does, its wording, prices or rules, or who can do what. technical: code, security, infrastructure or how it's built. If it's both, business",
+};
+const video = text("Full path of the one video you recorded. Empty if none");
+
+/** A decision for a person. */
+export type Question = { question: string; options: string[]; about: "business" | "technical" };
+const questions = (description: string) => ({
+	type: "array",
+	description,
+	items: object({
+		question: text("The decision, in one sentence"),
+		options: list("Two or three answers they can pick from, the one you'd pick first with a short reason. Empty if it can't be put as options"),
+		about,
+	}),
+});
+
+export type Triage = { outcome: "fix_now" | "needs_approval" | "needs_info" | "not_a_bug"; steps: string[]; video: string; note: string; cause: string; plan: string; approach: string[]; risk: string; about: Question["about"]; files: string[]; questions: Question[] };
 export const TRIAGE = object({
 	outcome: { type: "string", enum: ["fix_now", "needs_approval", "needs_info", "not_a_bug"] },
-	summary: text("What you did and what happened, in plain English for someone who doesn't write code"),
-	cause: text("The cause, naming the file and line. Empty if unknown"),
-	plan: text("How to fix it and how to test the fix. Empty if there is nothing to fix"),
+	steps: list("The steps the video shows, each with what happened. If you couldn't reproduce it, the steps you tried. They are numbered for you"),
+	video,
+	note: text("One sentence, only if the ticket got something wrong, or you faked part of this. For not_a_bug, why it isn't one. Otherwise empty"),
+	cause: text("The cause, naming the file and line. For your own use later. Empty if unknown"),
+	plan: text("How to fix it and how to test the fix. For your own use later. Empty if there is nothing to fix"),
+	approach: list("The fix for someone deciding whether to approve it: what will be different, in up to four points"),
+	risk: text("For needs_approval, one sentence on why a person should decide, if the questions don't already show it. Otherwise empty"),
+	about,
 	files: list("Repo paths the fix will change"),
-	questions: list("What a person needs to answer or decide. Empty if nothing"),
-	recordings: list("Full paths of videos or screenshots you saved"),
+	questions: questions("What a person needs to decide. Empty if nothing"),
 });
 
-export type Plan = { outcome: "ready" | "needs_info"; summary: string; plan: string; files: string[]; questions: string[] };
+export type Plan = { outcome: "ready" | "needs_info"; plan: string; about: Question["about"]; files: string[]; questions: Question[] };
 export const PLAN = object({
 	outcome: { type: "string", enum: ["ready", "needs_info"] },
-	summary: text("What will be different for the people using it, in two or three plain sentences"),
 	plan: text("The full plan in Markdown. Empty if you need answers first"),
+	about,
 	files: list("Repo paths you expect to change"),
-	questions: list("Decisions only a person can make, each with your recommendation. Empty if nothing"),
+	questions: questions("Decisions only a person can make. Empty if nothing"),
 });
 
-export type Build = { outcome: "done" | "stuck"; summary: string; testing: string; questions: string[]; recordings: string[] };
+export type Build = { outcome: "done" | "stuck"; summary: string; changes: string[]; problem: string; questions: Question[] };
 export const BUILD = object({
 	outcome: { type: "string", enum: ["done", "stuck"] },
-	summary: text("What was wrong and what you changed, in plain English"),
-	testing: text("What you ran and what happened. Say plainly what you could not test"),
-	questions: list("What you need from a person. Empty unless stuck"),
-	recordings: list("Full paths of videos or screenshots you saved"),
+	summary: text("For the reviewer, not for people: what was wrong, what you changed and why, and what you tested"),
+	changes: list("The pull request's description: what is different now, one change per point"),
+	problem: text("If stuck, what is in the way, in one or two sentences. Otherwise empty"),
+	questions: questions("What you need from a person. Empty unless stuck"),
 });
 
-export type Check = { outcome: "works" | "not_checked" | "broken"; summary: string; recordings: string[] };
+export type Check = { outcome: "works" | "not_checked" | "broken"; steps: string[]; video: string; untested: string[]; problem: string };
 export const CHECK = object({
 	outcome: { type: "string", enum: ["works", "not_checked", "broken"] },
-	summary: text("What you did in the app and what you saw, in plain English"),
-	recordings: list("Full paths of videos or screenshots you saved"),
+	steps: list("The steps the video shows, each with what happened. They are numbered for you"),
+	video,
+	untested: list("What you couldn't test, or faked. Empty if nothing"),
+	problem: text("If broken, what goes wrong, in one sentence. Otherwise empty"),
 });
 
 export type Response = { title: string; action: "fixed" | "disagreed" | "answered"; reply: string };
-export type Address = { summary: string; responses: Response[] };
+export type Address = { responses: Response[] };
 export const ADDRESS = object({
-	summary: text("What you changed, in one or two sentences"),
 	responses: {
 		type: "array",
 		description: "One entry for each comment or finding you were given",
 		items: object({
 			title: text("The finding's title, or a few words from the comment"),
 			action: { type: "string", enum: ["fixed", "disagreed", "answered"] },
-			reply: text("What you did, or why you disagree"),
+			reply: text("What changed, or why you disagree, in one or two sentences"),
 		}),
 	},
 });

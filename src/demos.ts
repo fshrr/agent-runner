@@ -4,7 +4,7 @@ import { agentEnv, type RepoConfig } from "./config.ts";
 import { exec, tail } from "./exec.ts";
 import type { Git } from "./git.ts";
 import type { GitHub, Pr } from "./github.ts";
-import { MARK } from "./runner.ts";
+import { MARK } from "./messages.ts";
 
 type Demo = { sha: string; since: number; triedSha?: string; comment?: number };
 type Options = { home: string; urlTemplate: string; max: number; quietMinutes: number };
@@ -55,7 +55,7 @@ export class Demos {
 			await this.#compose(number, ["down", "--volumes", "--rmi", "local"]);
 			await git.remove(`demo-${number}`);
 			if (demo.comment && prs.some((pr) => String(pr.number) === number)) {
-				await github.editComment(demo.comment, `${MARK}\n\nThis demo was removed, because a newer PR is stacked on this one or too many demos were running. Add the \`demo\` label to get one here.`);
+				await github.editComment(demo.comment, `${MARK}\n\nDemo removed. Add the \`demo\` label to get it back.`);
 			}
 			delete this.#demos[number];
 			this.#log(`demo ${number}: removed`);
@@ -87,8 +87,8 @@ export class Demos {
 		const below = stack(pr, prs).slice(1);
 		const body =
 			result.code === 0
-				? [`**Demo of \`${sha.slice(0, 7)}\`:** ${this.#url(pr.number)}`, config.demo?.notes, below.length ? `It includes the whole stack: ${below.map((p) => `#${p.number}`).join(", ")}.` : ""]
-				: [`**The demo of \`${sha.slice(0, 7)}\` didn't start.** I'll try again after the next push.`, `\`\`\`\n${tail(`${result.stdout}\n${result.stderr}`.trim(), 2500)}\n\`\`\``];
+				? [`Demo: ${this.#url(pr.number)}`, config.demo?.notes, below.length ? `Includes ${below.map((p) => `#${p.number}`).join(", ")}` : ""]
+				: ["**The demo didn't start.** The next push tries again.", `\`\`\`\n${tail(`${result.stdout}\n${result.stderr}`.trim(), 2500)}\n\`\`\``];
 		const text = [MARK, ...body].filter(Boolean).join("\n\n");
 		if (demo.comment) await github.editComment(demo.comment, text);
 		else demo.comment = await github.comment(pr.number, text);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { MARK } from "../src/runner.ts";
+import { MARK } from "../src/messages.ts";
 import { address, build, finding, triage, world } from "./world.ts";
 
 const branch = "agent/t-1";

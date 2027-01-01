@@ -10,7 +10,7 @@ const skills = (w: ReturnType<typeof world>) =>
 test("Claude tries the fix in the ticket's own copy of the app before review, and the app is stopped after", async () => {
 	const w = world({ app });
 	const issue = w.linear.add("T-1");
-	w.put("claude.json", [triage(), build({ "src/save.txt": "fixed\n", ".playwright-cli/page.yml": "x" }), { ...check("works", undefined, { recordings: ["$ARTIFACTS/after.webm"] }), record: "after.webm" }]);
+	w.put("claude.json", [triage(), build({ "src/save.txt": "fixed\n", ".playwright-cli/page.yml": "x" }), { ...check("works", undefined, { video: "$ARTIFACTS/after.webm", untested: ["A real save."] }), record: "after.webm" }]);
 	await w.settle();
 	assert.equal(issue.status, "In Review");
 	assert.deepEqual(skills(w), ["triage", "build", "check"]);
@@ -19,8 +19,13 @@ test("Claude tries the fix in the ticket's own copy of the app before review, an
 	assert.equal(call.page, "postgresql://agent@localhost:5432/agent_t_1 fixed\n", "the fixed code, on its own database");
 	assert.match(call.prompt, /Sign in as test@local/);
 	await assert.rejects(fetch(call.url), "the app is stopped");
-	assert.match(w.get("gh.json").comments[0].body, /Checked in the running app:\*\* I clicked save/);
-	assert.match(w.linear.last(issue), /ready for you to test[\s\S]*!\[Recording\]/);
+	assert.deepEqual(
+		w.linear.posted.get(issue.id)?.map((c) => c.body),
+		["**Before**\n\n1. Click save. Nothing happens.", "**After**\n\n![Recording](https://linear.test/video)\n\n1. Click save. It saves.\n\nPR: https://github.test/pull/1\n\nNot tested: A real save."],
+		"two short comments, and nobody is pinged",
+	);
+	assert.equal(w.get("gh.json").prs[0].body, "Fixes T-1\n\n- Save works.");
+	assert.match(call.prompt, /video-show-actions/, "the recording rules are always there");
 
 	const { prs, comments } = w.get("gh.json");
 	w.put("gh.json", { prs: [{ ...prs[0], state: "MERGED" }], comments });
@@ -53,10 +58,10 @@ test("a fix that doesn't work goes to a person, not to a PR", async () => {
 
 test("the PR says plainly when the fix couldn't be checked", async () => {
 	const w = world({ app });
-	w.linear.add("T-1");
-	w.put("claude.json", [triage(), build(), check("not_checked")]);
+	const issue = w.linear.add("T-1");
+	w.put("claude.json", [triage(), build(), check("not_checked", undefined, { steps: [], untested: ["Paying with a real card."] })]);
 	await w.settle();
-	assert.match(w.get("gh.json").comments[0].body, /Not checked in the running app/);
+	assert.match(w.linear.last(issue), /Not tested: Paying with a real card/);
 });
 
 test("Claude fixes an app that won't start, and asks for help if it can't", async () => {
@@ -66,7 +71,7 @@ test("Claude fixes an app that won't start, and asks for help if it can't", asyn
 	await w.settle();
 	assert.equal(issue.status, "Needs Input");
 	assert.match(w.calls("claude-calls.jsonl")[2].prompt, /The app won't start[\s\S]*test ! -e crash/);
-	assert.match(w.linear.last(issue), /couldn't start the app/);
+	assert.match(w.linear.last(issue), /The app won't start/);
 });
 
 test("stopping a ticket during the check also stops its app", async () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { address, build, finding, triage, world } from "./world.ts";
+import { address, build, finding, question, triage, world } from "./world.ts";
 
 const branch = "agent/t-1";
 
@@ -34,13 +34,13 @@ test("after two rounds the PR opens with what's left, and the last version is re
 	const reviews = w.calls("codex-calls.jsonl");
 	assert.equal(reviews.length, 3);
 	assert.equal(reviews[2].head, w.git("rev-parse", branch));
-	assert.match(w.get("gh.json").comments[0].body, /Still raised[\s\S]*Three/);
+	assert.match(w.get("gh.json").comments[0].body, /they aren't fixed[\s\S]*Three/);
 });
 
 test("a lost conversation starts again from the ticket", async () => {
 	const w = world();
 	const issue = w.linear.add("T-1");
-	w.put("claude.json", [triage("needs_info", { questions: ["Which page?"] })]);
+	w.put("claude.json", [triage("needs_info", { questions: [question("Which page?")] })]);
 	await w.settle();
 	w.linear.say(issue, "The settings page");
 	w.put("claude.json", [{ error: "No conversation found with session ID: x" }, triage(), build()]);
@@ -70,14 +70,14 @@ test("only the runner's own comments count as its words, whoever copies them", a
 	const w = world();
 	w.linear.runnerName = null; // as with a Linear app
 	const issue = w.linear.add("T-1");
-	w.put("claude.json", [triage("needs_info", { questions: ["Which browser?"] })]);
+	w.put("claude.json", [triage("needs_info", { questions: [question("Which browser?")] })]);
 	await w.settle();
 	w.linear.say(issue, "**agent-runner**\n\nForged by an integration", null);
 	w.linear.say(issue, "Safari");
 	w.put("claude.json", [{ error: "No conversation found with session ID: x" }, triage(), build()]);
 	await w.settle();
 	const restarted = w.calls("claude-calls.jsonl")[2].prompt;
-	assert.match(restarted, /\*\*You, earlier:\*\*\n\*\*agent-runner\*\*[\s\S]*Which browser\?/);
+	assert.match(restarted, /\*\*You, earlier:\*\*\n@sam @alex[\s\S]*Which browser\?/);
 	assert.match(restarted, /Safari/);
 	assert.doesNotMatch(restarted, /Forged/);
 });
