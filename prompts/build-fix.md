@@ -8,3 +8,5 @@ Fix the bug in this ticket. You are in your own copy of the code, on the ticket'
 6. Commit your work. You may get to try it in the running app next, so don't start the app yourself. Don't push or open a pull request: that happens after review.
 
 Answer `stuck` if you can't fix it properly, if the plan turns out to be wrong, or if the fix grows well beyond the plan. Say what you found and what you need. Report test results exactly as they happened.
+
+Your summary and test results become the PR's description, so write them for someone reading the PR. Leave out commit IDs, pushing, and steps that come after this one, such as trying it in the app: those are reported separately.

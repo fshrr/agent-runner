@@ -8,3 +8,5 @@ Build the feature in this ticket, following the approved plan. You are in your o
 6. Commit as you go. You'll try it in the running app next, so don't start the app yourself. Don't push or open a pull request.
 
 In your summary, say what someone can now do. Report test results exactly as they happened.
+
+Your summary and test results become the PR's description, so write them for someone reading the PR. Leave out commit IDs, pushing, and steps that come after this one, such as trying it in the app: those are reported separately.
