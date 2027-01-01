@@ -3,7 +3,7 @@
 **In place**
 
 - Claude and Codex are started without the Linear sign-in or GitHub token. The runner does all pushing, PRs and ticket changes itself.
-- Claude can only run the commands in the project's `allowedTools`. Codex reviews in a read-only sandbox.
+- Claude can only run the commands in the project's `allowedTools`, search the web, and look up documentation with Context7. Codex reviews in a read-only sandbox.
 - The project's settings are read from the default branch, so a ticket's own changes can't loosen them.
 - Files matching `risky` need a person's approval, checked again on the finished code.
 - Only GitHub logins listed in `people` can start work by commenting on a PR. In Linear, anyone who can edit tickets can start work, so treat Linear access as access to the agents.
@@ -15,6 +15,7 @@
 
 - Tests and builds run code that Claude wrote, as the same user as the runner. Inside its container, that code could read that project's sign-ins and keys, and send them somewhere. So use a GitHub token limited to that one repo, and staging test accounts only. Never production keys.
 - Claude and Codex themselves can read anything in the project's container.
+- Claude's web and documentation searches go to outside services. It's told to keep private details out of them, but nothing enforces that.
 - The projects share a small folder that divides up the agents. One project could use it to slow another down.
 
 **Changes to Docker's protections**

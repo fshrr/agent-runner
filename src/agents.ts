@@ -13,6 +13,9 @@ export class LostSessionError extends Error {}
 
 export type ClaudeCall = { name: string; cwd: string; artifacts: string; prompt: string; schema: object; session?: string; onSession: (id: string) => void; signal?: AbortSignal };
 
+/** Looking things up, allowed in every project. Only ctx7's read commands: others change Claude's own setup. */
+export const LOOKUP_TOOLS = ["WebSearch", "Bash(ctx7 library *)", "Bash(ctx7 docs *)"];
+
 export class Agents {
 	#machine: Machine;
 	#config: RepoConfig;
@@ -33,12 +36,12 @@ export class Agents {
 			"--strict-mcp-config",
 			"--permission-mode=acceptEdits",
 			"--permission-prompts=none",
-			`--allowedTools=${this.#config.allowedTools.join(",")}`,
+			`--allowedTools=${[...this.#config.allowedTools, ...LOOKUP_TOOLS].join(",")}`,
 			"--disallowedTools=Bash(git push *),Bash(gh *)",
 			...(this.#machine.claudeModel ? [`--model=${this.#machine.claudeModel}`] : []),
 			call.session ? `--resume=${session}` : `--session-id=${session}`,
 		];
-		const env = agentEnv(this.#machine.home, ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", ...this.#config.agentEnv]);
+		const env = agentEnv(this.#machine.home, ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", "CONTEXT7_API_KEY", ...this.#config.agentEnv]);
 
 		type Event = {
 			type: string;

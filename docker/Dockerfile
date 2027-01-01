@@ -3,6 +3,7 @@ FROM node:24-bookworm-slim AS tools
 
 ARG CLAUDE_VERSION=latest
 ARG CODEX_VERSION=latest
+ARG CTX7_VERSION=latest
 # Anything else a project needs to build, such as "build-essential python3".
 ARG EXTRA_PACKAGES=
 
@@ -21,7 +22,7 @@ RUN apt-get update \
 # Changing this date fetches the newest versions instead of reusing an earlier build.
 ARG TOOLS_FROM=
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 DISABLE_AUTOUPDATER=1
-RUN npm install -g @anthropic-ai/claude-code@$CLAUDE_VERSION @openai/codex@$CODEX_VERSION \
+RUN npm install -g @anthropic-ai/claude-code@$CLAUDE_VERSION @openai/codex@$CODEX_VERSION ctx7@$CTX7_VERSION \
 	&& corepack enable \
 	&& rm -rf /root/.npm \
 	&& git config --system credential."https://github.com".helper '!gh auth git-credential' \

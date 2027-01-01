@@ -94,6 +94,8 @@ test("Claude looks for the bug in the ticket's own copy of the app", async () =>
 	assert.match(call.page, /broken/);
 	assert.match(call.prompt, /Sign in as test@local/);
 	assert.match(call.prompt, /- Bash\(git status \*\)/, "it knows which commands it can run");
+	assert.match(call.prompt, /- WebSearch\n- Bash\(ctx7 library \*\)/);
+	assert.match(call.args.join(" "), /--allowedTools=\S[^-]*WebSearch,Bash\(ctx7 library \*\),Bash\(ctx7 docs \*\)/);
 	await assert.rejects(fetch(call.url), "the app is stopped");
 });
 

@@ -116,6 +116,7 @@ async function doctor() {
 	await check("Claude Code is signed in", command("claude", ["auth", "status"], "run claude setup-token and set CLAUDE_CODE_OAUTH_TOKEN"));
 	await check("Codex is signed in", command("codex", ["login", "status"], "run codex login"));
 	if (process.platform === "linux") await check("Codex can use its read-only sandbox", command("codex", ["sandbox", "--", "true"], "this machine blocks user namespaces: see docs/security.md"));
+	await check("Claude can look up documentation", command("ctx7", ["--version"], "run npm install -g ctx7"));
 	await check("Git knows who commits", command("git", ["config", "user.email"], "set git config user.name and user.email"));
 	await check("The repo and its agent-runner.json can be read", async () => void (await load()));
 	await check("Linear is signed in", async () => {
