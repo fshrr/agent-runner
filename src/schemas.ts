@@ -24,7 +24,7 @@ const questions = (description: string) => ({
 export type Triage = { outcome: "fix_now" | "needs_approval" | "needs_info" | "not_a_bug"; steps: string[]; video: string; note: string; cause: string; plan: string; approach: string[]; risk: string; about: Question["about"]; files: string[]; questions: Question[] };
 export const TRIAGE = object({
 	outcome: { type: "string", enum: ["fix_now", "needs_approval", "needs_info", "not_a_bug"] },
-	steps: list("The steps the video shows, each with what happened. If you couldn't reproduce it, the steps you tried. They are numbered for you"),
+	steps: list("The steps the video shows, each with what happened. If you couldn't reproduce it, the steps you tried in the app. Empty if you only read the code. They are numbered for you"),
 	video,
 	note: text("One sentence, only if the ticket got something wrong, or you faked part of this. For not_a_bug, why it isn't one. Otherwise empty"),
 	cause: text("The cause, naming the file and line. For your own use later. Empty if unknown"),

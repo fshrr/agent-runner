@@ -67,6 +67,16 @@ test("a ticket someone takes back is left alone", async () => {
 	assert.equal(issue.status, "Canceled");
 });
 
+test("a bug found only by reading the code gets no Before comment", async () => {
+	const w = world();
+	const issue = w.linear.add("T-1");
+	w.put("claude.json", [triage("needs_approval", { steps: [], note: "The ticket names the wrong file." })]);
+	await w.settle();
+	const posted = w.linear.posted.get(issue.id) ?? [];
+	assert.equal(posted.length, 1);
+	assert.match(posted[0]?.body ?? "", /\*\*Fix\*\*[\s\S]*The ticket names the wrong file\./);
+});
+
 test("a video from outside the ticket's folder is not uploaded", async () => {
 	const w = world();
 	w.linear.add("T-1");
@@ -86,7 +96,7 @@ test("business decisions go to everyone, technical ones only to the technical pe
 	};
 	assert.equal(
 		await ask("needs_info", { questions: [question("Keep the name?")] }),
-		"@sam @alex\n\n**Couldn't reproduce**\n\n1. Click save. Nothing happens.\n\n**Question:** Keep the name?\n\n1. The first.\n2. The second.\n\nI'd pick 1.",
+		"@sam @alex\n\n**What I tried**\n\n1. Click save. Nothing happens.\n\n**Question:** Keep the name?\n\n1. The first.\n2. The second.\n\nI'd pick 1.",
 	);
 	assert.match(await ask("needs_approval", { risk: "It changes who can sign in." }), /^@sam\n\n\*\*Fix\*\*\n\n- Save works again\.\n\nIt changes who can sign in\.\n\n\+\+\+ Details\n\n[\s\S]*Change one word\.\n\n\+\+\+\n\nApprove: move to \*\*Agent Ready\*\*\.$/);
 	assert.match(await ask("needs_approval", { about: "business" }), /^@sam @alex\n/);

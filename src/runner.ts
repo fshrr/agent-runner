@@ -350,10 +350,11 @@ export class Runner {
 		job.plan = [output.cause && `**Cause:** ${output.cause}`, output.plan].filter(Boolean).join("\n\n");
 		const { config } = this.#d;
 		const { outcome, steps, note, questions } = output;
-		if (outcome === "needs_info") return this.#ask(job, [shown("Couldn't reproduce", { video, steps, note }), ask(questions)], "triage", { about: aboutOf(questions) });
+		if (outcome === "needs_info") return this.#ask(job, [shown("What I tried", { video, steps, note }), ask(questions)], "triage", { about: aboutOf(questions) });
 		if (outcome === "not_a_bug") return this.#ask(job, [shown("Not a bug", { video, steps, note }), ask(questions), "Close it if you agree, or reply."], "triage", { about: [output.about, ...aboutOf(questions)] });
 
-		if (!job.shown && (video || steps.length)) {
+		const demonstrated = video || steps.length > 0;
+		if (!job.shown && demonstrated) {
 			await this.#say(job, [shown("Before", { video, steps, note })]);
 			job.shown = true;
 			this.#d.store.save();
@@ -361,7 +362,7 @@ export class Runner {
 		const risky = this.#uncleared(job, output.files);
 		if (risky.length === 0 && (job.approved || outcome === "fix_now")) return this.#go(job, "build");
 		const about: About[] = outcome === "needs_approval" ? [output.about, ...aboutOf(questions)] : aboutOf(questions);
-		await this.#ask(job, [`**Fix**\n\n${bullets(output.approach)}`, output.risk, risky.length ? needsApproval(risky) : "", ask(questions), details(job.plan), approve(config)], "triage", { about, files: risky });
+		await this.#ask(job, [`**Fix**\n\n${bullets(output.approach)}`, demonstrated ? "" : note, output.risk, risky.length ? needsApproval(risky) : "", ask(questions), details(job.plan), approve(config)], "triage", { about, files: risky });
 	}
 
 	async #plan(job: Job, signal: AbortSignal) {
