@@ -48,6 +48,18 @@ test("approving a ticket covers only the sensitive files it named", async () => 
 	assert.equal(issue.status, "In Review");
 });
 
+test("an approval given before the question was asked doesn't count", async () => {
+	const w = world();
+	const issue = w.linear.add("T-1");
+	w.put("claude.json", [triage("needs_approval", { files: ["src/auth/login.ts"] })]);
+	await w.settle();
+	const { issues } = w.linear;
+	w.linear.issues = async (statuses) => (await issues(statuses)).map((i) => ({ ...i, status: "Agent Ready" }));
+	await w.settle();
+	assert.equal(issue.status, "Needs Input");
+	assert.equal(w.stage("T-1"), "waiting");
+});
+
 test("failing checks go back to Claude, and never reach a PR", async () => {
 	const w = world({ checks: ["grep -q good src/save.txt"] });
 	const issue = w.linear.add("T-1");

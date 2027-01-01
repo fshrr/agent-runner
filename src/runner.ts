@@ -94,6 +94,8 @@ export class Runner {
 			job.blockedBy = issue.blockedBy;
 			if (job.stage !== "waiting") continue;
 			// Moving a ticket to Agent Ready is the only thing that counts as approval.
+			// The list was read a moment ago, and a step may have asked something since. Only a status set after that counts.
+			if (queued && (await tracker.status(job.id)) !== issue.status) continue;
 			if (issue.status === ready) {
 				job.approved = true;
 				job.cleared = [...(job.cleared ?? []), ...(job.asked ?? [])];
