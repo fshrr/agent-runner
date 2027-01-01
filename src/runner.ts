@@ -7,7 +7,7 @@ import { AbortedError, exec, tail, UnavailableError } from "./exec.ts";
 import type { Git } from "./git.ts";
 import type { GitHub, Health, Pr } from "./github.ts";
 import type { Issue, Tracker } from "./linear.ts";
-import { type About, approve, ask, bullets, code, describe, details, MARK, needsApproval, notTested, ping, prBody, shown, unsettled } from "./messages.ts";
+import { type About, approve, ask, bullets, code, decide, describe, details, MARK, needsApproval, notTested, ping, prBody, shown, unsettled } from "./messages.ts";
 import type { Shared } from "./shared.ts";
 import { ADDRESS, type Address, BUILD, type Build, CHECK, type Check, type Finding, PLAN, type Plan, type Question, type Review, TRIAGE, type Triage } from "./schemas.ts";
 import { skill as skillText } from "./skills.ts";
@@ -527,7 +527,7 @@ export class Runner {
 				check && shown(job.kind === "bug" && check.steps.length ? "After" : "", check),
 				isNew && `PR: ${pr.url}`,
 				check && notTested(check.untested),
-				open && "Codex and Claude disagree. Please decide on the PR.",
+				open && decide(job),
 			]);
 			if (check) check.video = undefined;
 		}

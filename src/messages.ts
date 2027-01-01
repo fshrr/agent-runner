@@ -40,6 +40,13 @@ export const notTested = (items: string[]) => (items.length > 1 ? `Not tested:\n
 
 export const prBody = (job: Job) => [`Fixes ${job.key}`, bullets(job.changes)].filter(Boolean).join("\n\n");
 
+/** Why a person is needed on the PR. Points Codex raised after the last round were never put to Claude, so that isn't a disagreement. */
+export const decide = (job: Job) => {
+	const left = job.unresolved.length;
+	if (left === 0) return "Codex and Claude disagree. Please decide on the PR.";
+	return `Codex still has ${left} open ${left === 1 ? "point" : "points"}. Please decide on the PR.`;
+};
+
 /** What Codex and Claude couldn't settle. Empty when a person has nothing to decide. */
 export const unsettled = (job: Job) => {
 	const disputed = job.responses.filter((r) => r.action !== "fixed").map((r) => `${r.title}: ${r.reply}`);

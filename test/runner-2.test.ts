@@ -27,7 +27,7 @@ test("a plan waits for approval, and a comment is a reply, not an approval", asy
 
 test("after two rounds the PR opens with what's left, and the last version is reviewed", async () => {
 	const w = world();
-	w.linear.add("T-1");
+	const issue = w.linear.add("T-1");
 	w.put("claude.json", [triage(), build(), address("fixed", { "a.txt": "1" }), address("fixed", { "a.txt": "2" })]);
 	w.put("codex.json", [finding("One"), finding("Two"), finding("Three")]);
 	await w.settle();
@@ -35,6 +35,7 @@ test("after two rounds the PR opens with what's left, and the last version is re
 	assert.equal(reviews.length, 3);
 	assert.equal(reviews[2].head, w.git("rev-parse", branch));
 	assert.match(w.get("gh.json").comments[0].body, /they aren't fixed[\s\S]*Three/);
+	assert.match(w.linear.last(issue), /Codex still has 1 open point\. Please decide/);
 });
 
 test("a lost conversation starts again from the ticket", async () => {
