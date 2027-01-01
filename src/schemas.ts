@@ -16,7 +16,7 @@ const questions = (description: string) => ({
 	description,
 	items: object({
 		question: text("The decision, in one sentence"),
-		options: list("Two or three answers they can pick from, the one you'd pick first with a short reason. Empty if it can't be put as options"),
+		options: list("Two or three answers they can pick from, the one you'd pick first with a short reason. Empty if it can't be put as options, or if you are asking for a fact only they know, such as what they saw or which page they were on"),
 		about,
 	}),
 });

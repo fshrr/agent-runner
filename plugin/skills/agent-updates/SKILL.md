@@ -19,7 +19,7 @@ Write for someone who knows the product but may not read code.
 
 - **Steps:** one action and its result in each, in the order they happen, under 15 words. "Switch to Individual, click Next. Nothing happens."
 - **Changes:** what is different now, one per point. Most fixes need one or two.
-- **Questions:** one decision each, in one sentence. Give two or three options when you can, and put the one you would pick first with a short reason. Ask only if the answer changes what you do next.
+- **Questions:** one decision each, in one sentence. Give two or three options when you can, and put the one you would pick first with a short reason. Ask for a fact you need, such as which page someone was on, without options. Ask only if the answer changes what you do next.
 - **Not tested:** name the thing. "A real save. The save response was faked."
 
 Report anything you faked, skipped or couldn't see. Brevity is never a reason to hide that.
