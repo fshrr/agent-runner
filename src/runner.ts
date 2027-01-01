@@ -691,7 +691,7 @@ export class Runner {
 		await fetch(alertUrl, { method: "POST", body: text, signal: AbortSignal.timeout(10_000) }).catch((error) => this.#log(`Alert failed: ${error.message}`));
 	}
 
-	/** Uploads a video to Linear. Only files Claude saved in the ticket's own folder are allowed out. */
+	/** Uploads a video or screenshot to Linear. Only files Claude saved in the ticket's own folder are allowed out. */
 	async #upload(file: string, folder: string): Promise<string | undefined> {
 		try {
 			const path = await realpath(file);

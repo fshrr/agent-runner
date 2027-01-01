@@ -7,6 +7,15 @@ import { address, app, build, check, finding, triage, world } from "./world.ts";
 const skills = (w: ReturnType<typeof world>) =>
 	w.calls("claude-calls.jsonl").map(({ prompt }) => (/Check your fix in the running app/.test(prompt) ? "check" : /comments on your work/.test(prompt) ? "address" : /Fix the bug in this ticket/.test(prompt) ? "build" : "triage"));
 
+test("a screenshot can stand in for a video", async () => {
+	const w = world();
+	const issue = w.linear.add("T-1");
+	w.put("claude.json", [{ ...triage("fix_now", { video: "$ARTIFACTS/a.png" }), record: "a.png" }, build()]);
+	await w.settle();
+	assert.equal(w.linear.uploads.length, 1);
+	assert.match(w.linear.posted.get(issue.id)?.[0]?.body ?? "", /^\*\*Before\*\*\n\n!\[Recording\]/);
+});
+
 test("Claude tries the fix in the ticket's own copy of the app before review, and the app is stopped after", async () => {
 	const w = world({ app });
 	const issue = w.linear.add("T-1");

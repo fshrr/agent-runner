@@ -24,3 +24,13 @@ Make one video. It shows the steps you list and nothing else. Do your other chec
 4. Don't add chapters, titles, captions or highlights. The steps in the comment do the explaining.
 
 For a fix, record the same steps from the same starting page as the video that showed the bug, so the two can be compared.
+
+## When a video can't show it
+
+Videos only show what the page itself draws. These never appear in one, so the video would look like nothing happened:
+
+- the calendar of a date field (`<input type="date">`) and the other built-in pickers
+- the open list of a `<select>`
+- file choosers, `alert` and `confirm` boxes
+
+If the bug or the fix is about one of these, don't record. Save one `playwright-cli screenshot --filename=<file>.png` that shows it and give that path as the video. A screenshot does include the calendar of a date field. Look at the screenshot before you use it. If it doesn't show it either, give no file and say in the steps what you checked instead.

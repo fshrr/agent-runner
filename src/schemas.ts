@@ -7,7 +7,7 @@ const about = {
 	enum: ["business", "technical"],
 	description: "business: what the product does, its wording, prices or rules, or who can do what. technical: code, security, infrastructure or how it's built. If it's both, business",
 };
-const video = text("Full path of the one video you recorded. Empty if none");
+const video = text("Full path of the one video you recorded, or of a screenshot if a video can't show it. Empty if none");
 
 /** A decision for a person. */
 export type Question = { question: string; options: string[]; about: "business" | "technical" };
@@ -57,7 +57,7 @@ export const BUILD = object({
 export type Check = { outcome: "works" | "not_checked" | "broken"; steps: string[]; video: string; untested: string[]; problem: string };
 export const CHECK = object({
 	outcome: { type: "string", enum: ["works", "not_checked", "broken"] },
-	steps: list("The steps the video shows, each with what happened. They are numbered for you"),
+	steps: list("The steps the video or screenshot shows, each with what happened. They are numbered for you"),
 	video,
 	untested: list("What you couldn't test, or faked. Empty if nothing"),
 	problem: text("If broken, what goes wrong, in one sentence. Otherwise empty"),
