@@ -35,6 +35,9 @@ export type Job = {
 	blockedBy: string[];
 	started: boolean;
 	approved: boolean;
+	/** Files needing approval that the last question named, and the ones a person has approved. Approving a ticket covers no others. */
+	asked: string[];
+	cleared: string[];
 	session?: string;
 	/** Newest ticket comment Claude has been given. */
 	seenComment: string;
@@ -45,6 +48,8 @@ export type Job = {
 	plan: string;
 	/** Whether the plan is a business or a technical decision. */
 	about?: Question["about"];
+	/** Files the plan expects to change. */
+	files?: string[];
 	summary: string;
 	/** What the PR changes, for its description. */
 	changes: string[];

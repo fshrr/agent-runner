@@ -5,7 +5,7 @@
 - Claude and Codex are started without the Linear sign-in or GitHub token. The runner does all pushing, PRs and ticket changes itself.
 - Claude can only run the commands in the project's `allowedTools`, search the web, and look up documentation with Context7. Codex reviews in a read-only sandbox.
 - The project's settings are read from the default branch, so a ticket's own changes can't loosen them.
-- Files matching `risky` need a person's approval, checked again on the finished code.
+- Files matching `risky` need a person's approval, checked again on the finished code. Approval only covers the files that were named when it was given.
 - Only GitHub logins listed in `people` can start work by commenting on a PR. In Linear, anyone who can edit tickets can start work, so treat Linear access as access to the agents.
 - Each project has its own container, database, sign-ins and GitHub token. The containers can't use Docker, or reach your home network, your tailnet, Plannotator or your chats.
 - The webhook receiver is the only part open to the internet. It holds nothing but the two webhook secrets, and all it can do is make the runners look sooner.

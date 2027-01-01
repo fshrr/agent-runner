@@ -7,7 +7,7 @@ import { AbortedError, exec, tail, UnavailableError } from "./exec.ts";
 import type { Git } from "./git.ts";
 import type { GitHub, Health, Pr } from "./github.ts";
 import type { Issue, Tracker } from "./linear.ts";
-import { type About, approve, ask, bullets, code, describe, MARK, needsApproval, notTested, ping, prBody, shown, unsettled } from "./messages.ts";
+import { type About, approve, ask, bullets, code, describe, details, MARK, needsApproval, notTested, ping, prBody, shown, unsettled } from "./messages.ts";
 import type { Shared } from "./shared.ts";
 import { ADDRESS, type Address, BUILD, type Build, CHECK, type Check, type Finding, PLAN, type Plan, type Question, type Review, TRIAGE, type Triage } from "./schemas.ts";
 import { skill as skillText } from "./skills.ts";
@@ -96,6 +96,8 @@ export class Runner {
 			// Moving a ticket to Agent Ready is the only thing that counts as approval.
 			if (issue.status === ready) {
 				job.approved = true;
+				job.cleared = [...(job.cleared ?? []), ...(job.asked ?? [])];
+				job.asked = [];
 				this.#go(job, ["triage", "plan"].includes(job.resumeAt) ? "build" : job.resumeAt);
 			} else if (issue.status === queue || (await this.#newComments(job)).length > 0) {
 				this.#go(job, job.resumeAt);
@@ -354,10 +356,10 @@ export class Runner {
 			job.shown = true;
 			this.#d.store.save();
 		}
-		const risky = riskyFiles(output.files, config.risky);
-		if (job.approved || (outcome === "fix_now" && risky.length === 0)) return this.#go(job, "build");
+		const risky = this.#uncleared(job, output.files);
+		if (risky.length === 0 && (job.approved || outcome === "fix_now")) return this.#go(job, "build");
 		const about: About[] = outcome === "needs_approval" ? [output.about, ...aboutOf(questions)] : aboutOf(questions);
-		await this.#ask(job, [`**Fix**\n\n${bullets(output.approach)}`, output.risk, risky.length ? needsApproval(risky) : "", ask(questions), approve(config)], "triage", { about });
+		await this.#ask(job, [`**Fix**\n\n${bullets(output.approach)}`, output.risk, risky.length ? needsApproval(risky) : "", ask(questions), details(job.plan), approve(config)], "triage", { about, files: risky });
 	}
 
 	async #plan(job: Job, signal: AbortSignal) {
@@ -365,6 +367,7 @@ export class Runner {
 		if (output.outcome === "needs_info") return this.#ask(job, [ask(output.questions)], "plan", { about: aboutOf(output.questions) });
 		job.plan = output.plan;
 		job.about = output.about;
+		job.files = output.files;
 		this.#go(job, "review_plan");
 	}
 
@@ -372,17 +375,18 @@ export class Runner {
 		const cwd = await this.#copy(job, signal);
 		const review = await this.#d.agents.review({ name: `${job.key}-plan`, cwd, signal, context: `## The ticket: ${job.title}\n\n${job.description}\n\n## The plan\n\n${job.plan}` });
 		let questions: Question[] = [];
+		const risky = () => this.#uncleared(job, job.files ?? []);
 		if (review.findings.length > 0) {
 			const points = review.findings.map((f) => describe(f)).join("\n\n");
 			const { output } = await this.#claude<Plan>(job, "plan-feature", `## Your plan\n\n${job.plan}\n\n## What Codex said about it\n\nUse what's right. In the plan, list anything you disagree with and why, under "Still disputed".\n\n${points}`, PLAN, signal);
 			questions = output.questions;
-			if (output.plan) Object.assign(job, { plan: output.plan, about: output.about });
+			if (output.plan) Object.assign(job, { plan: output.plan, about: output.about, files: output.files });
 		}
-		if (job.approved) {
+		if (job.approved && risky().length === 0) {
 			await this.#say(job, [PLAN_MARK, job.plan]);
 			return this.#go(job, "build");
 		}
-		await this.#ask(job, [PLAN_MARK, job.plan, ask(questions), approve(this.#d.config)], "plan", { about: [job.about ?? "business", ...aboutOf(questions)] });
+		await this.#ask(job, [PLAN_MARK, job.plan, risky().length ? needsApproval(risky()) : "", ask(questions), approve(this.#d.config)], "plan", { about: [job.about ?? "business", ...aboutOf(questions)], files: risky() });
 	}
 
 	async #build(job: Job, signal: AbortSignal) {
@@ -446,9 +450,19 @@ export class Runner {
 		await git.commitAll(cwd, `${verb(job)}: ${job.title} (${job.key})`);
 		const sha = await git.head(cwd);
 
-		const risky = job.approved ? [] : riskyFiles(await git.changedFiles(cwd, job.base), config.risky);
+		// A reply to a question from this step, such as a change someone wants before they approve.
+		if ((await this.#newComments(job)).length > 0) {
+			const { output } = await this.#claude<Address>(job, "address-review", "", ADDRESS, signal);
+			await git.commitAll(cwd, `${verb(job)}: address comments (${job.key})`);
+			const answers = output.responses.filter((r) => r.action !== "fixed").map((r) => r.reply);
+			if (answers.length) await this.#say(job, answers);
+			if ((await git.head(cwd)) !== sha && config.app) this.#go(job, "check");
+			return;
+		}
+
+		const risky = this.#uncleared(job, await git.changedFiles(cwd, job.base));
 		if (risky.length > 0) {
-			return this.#ask(job, [needsApproval(risky), bullets(job.changes), approve(config)], "review");
+			return this.#ask(job, [needsApproval(risky), bullets(job.changes), approve(config)], "review", { files: risky });
 		}
 
 		const failure = await this.#runCommands(cwd, config.checks, signal);
@@ -656,8 +670,12 @@ export class Runner {
 		return createdAt;
 	};
 
-	async #ask(job: Job, message: string | (string | undefined)[], resumeAt: Stage, { about = ["technical"], before }: { about?: About[]; before?: () => void } = {}) {
+	/** Files that need a person's approval and haven't had it. */
+	#uncleared = (job: Job, files: string[]) => riskyFiles(files, this.#d.config.risky).filter((file) => !(job.cleared ?? []).includes(file));
+
+	async #ask(job: Job, message: string | (string | undefined)[], resumeAt: Stage, { about = ["technical"], files = [], before }: { about?: About[]; files?: string[]; before?: () => void } = {}) {
 		before?.();
+		job.asked = files;
 		await this.#say(job, [about.length > 0 && ping(this.#d.config, about), ...[message].flat()]);
 		await this.#d.tracker.move(job.id, this.#d.config.statuses.input);
 		job.resumeAt = resumeAt;
@@ -708,6 +726,8 @@ const newJob = (issue: Issue, kind: Job["kind"], approved: boolean, base: string
 	resumeAt: kind === "feature" ? "plan" : "triage",
 	branch: branchFor(issue.key, previous),
 	approved,
+	asked: [],
+	cleared: [],
 	session: previous?.session,
 	seenComment: previous?.seenComment ?? "",
 	ownComments: previous?.ownComments ?? [],

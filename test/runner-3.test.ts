@@ -26,6 +26,28 @@ test("risky files need approval, whether planned or only touched by the finished
 	assert.equal(b.status, "In Review");
 });
 
+test("approving a ticket covers only the sensitive files it named", async () => {
+	const w = world();
+	const issue = w.linear.add("T-1");
+	w.put("claude.json", [triage("needs_approval", { files: ["src/auth/login.ts"] }), build({ "src/auth/login.ts": "x", "src/auth/roles.ts": "x" })]);
+	await w.settle();
+	assert.match(w.linear.last(issue), /changes `src\/auth\/login\.ts`/);
+	issue.status = "Agent Ready";
+	await w.settle();
+	assert.equal(issue.status, "Needs Input");
+	assert.match(w.linear.last(issue), /changes `src\/auth\/roles\.ts`\n/);
+	assert.equal(w.get("gh.json").prs.length, 0);
+	w.linear.say(issue, "Why roles?");
+	w.put("claude.json", [address("answered", undefined, "Admins sign in there too.")]);
+	await w.settle();
+	assert.equal(issue.status, "Needs Input", "a comment isn't approval");
+	assert.match(w.calls("claude-calls.jsonl").at(-1).prompt, /Why roles\?/);
+	assert.ok(w.linear.posted.get(issue.id)?.some((c) => c.body === "Admins sign in there too."));
+	issue.status = "Agent Ready";
+	await w.settle();
+	assert.equal(issue.status, "In Review");
+});
+
 test("failing checks go back to Claude, and never reach a PR", async () => {
 	const w = world({ checks: ["grep -q good src/save.txt"] });
 	const issue = w.linear.add("T-1");

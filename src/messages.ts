@@ -14,6 +14,9 @@ const files = (paths: string[]) => paths.map((path) => `\`${path}\``).join(", ")
 
 export const describe = (f: Finding) => `**${f.title}**${f.file ? ` (\`${f.file}${f.line ? `:${f.line}` : ""}\`)` : ""}\n${f.explanation}`;
 
+/** Folded away in Linear, for whoever wants the full plan before approving. */
+export const details = (text: string) => text && `+++ Details\n\n${text}\n\n+++`;
+
 /** Who a decision is for. Linear turns a profile link into a mention. */
 export type About = Question["about"];
 export const ping = (config: RepoConfig, about: About[]) => config.ping[about.includes("business") ? "business" : "technical"].join(" ");

@@ -88,7 +88,7 @@ test("business decisions go to everyone, technical ones only to the technical pe
 		await ask("needs_info", { questions: [question("Keep the name?")] }),
 		"@sam @alex\n\n**Couldn't reproduce**\n\n1. Click save. Nothing happens.\n\n**Question:** Keep the name?\n\n1. The first.\n2. The second.\n\nI'd pick 1.",
 	);
-	assert.match(await ask("needs_approval", { risk: "It changes who can sign in." }), /^@sam\n\n\*\*Fix\*\*\n\n- Save works again\.\n\nIt changes who can sign in\.\n\nApprove: move to \*\*Agent Ready\*\*\.$/);
+	assert.match(await ask("needs_approval", { risk: "It changes who can sign in." }), /^@sam\n\n\*\*Fix\*\*\n\n- Save works again\.\n\nIt changes who can sign in\.\n\n\+\+\+ Details\n\n[\s\S]*Change one word\.\n\n\+\+\+\n\nApprove: move to \*\*Agent Ready\*\*\.$/);
 	assert.match(await ask("needs_approval", { about: "business" }), /^@sam @alex\n/);
 	assert.match(await ask("fix_now", { about: "business", files: ["src/auth/login.ts"] }), /^@sam\n[\s\S]*changes `src\/auth\/login\.ts`/);
 });
