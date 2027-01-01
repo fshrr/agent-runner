@@ -25,7 +25,7 @@ test("Claude tries the fix in the ticket's own copy of the app before review, an
 	const { prs, comments } = w.get("gh.json");
 	w.put("gh.json", { prs: [{ ...prs[0], state: "MERGED" }], comments });
 	await w.settle();
-	assert.equal(readFileSync(join(w.dir, "psql.txt"), "utf8").match(/DROP DATABASE IF EXISTS agent_t_1/g)?.length, 2, "dropped before use and after merge");
+	assert.equal(readFileSync(join(w.dir, "psql.txt"), "utf8").match(/DROP DATABASE IF EXISTS agent_t_1/g)?.length, 3, "dropped before each use and after merge");
 });
 
 test("code changed by review is checked in the app again, and code changed by the check is reviewed again", async () => {
@@ -83,4 +83,25 @@ test("stopping a ticket during the check also stops its app", async () => {
 	await running;
 	assert.equal(w.stage("T-1"), "waiting");
 	await assert.rejects(fetch(w.calls("claude-calls.jsonl")[2].url));
+});
+
+test("Claude looks for the bug in the ticket's own copy of the app", async () => {
+	const w = world({ app });
+	w.linear.add("T-1");
+	w.put("claude.json", [{ ...triage("needs_info"), visit: true }]);
+	await w.settle();
+	const [call] = w.calls("claude-calls.jsonl");
+	assert.match(call.page, /broken/);
+	assert.match(call.prompt, /Sign in as test@local/);
+	assert.match(call.prompt, /- Bash\(git status \*\)/, "it knows which commands it can run");
+	await assert.rejects(fetch(call.url), "the app is stopped");
+});
+
+test("Claude still investigates when the app won't start", async () => {
+	const w = world({ app: { ...app, start: "echo no luck; exit 1" } });
+	const issue = w.linear.add("T-1");
+	w.put("claude.json", [triage("needs_info")]);
+	await w.settle();
+	assert.match(w.calls("claude-calls.jsonl")[0].prompt, /The app won't start[\s\S]*no luck/);
+	assert.equal(issue.status, "Needs Input");
 });

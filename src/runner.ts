@@ -324,8 +324,23 @@ export class Runner {
 
 	// ---------------------------------------------------------------- The steps for a ticket
 
+	/** Gives Claude its own running copy of the app to see the bug in. */
+	async #investigate(job: Job, signal: AbortSignal) {
+		const { config, machine } = this.#d;
+		const look = (details: string) => this.#claude<Triage>(job, "triage-bug", details, TRIAGE, signal);
+		const { app } = config;
+		if (!app) return look("");
+		const cwd = await this.#copy(job, signal);
+		try {
+			return await withApp({ app, machine, name: job.key, cwd, signal }, (url) => look([`## The app\n\n${url}`, app.notes].filter(Boolean).join("\n\n")));
+		} catch (error) {
+			if (!(error instanceof AppError)) throw error;
+			return look(`## The app won't start\n\n\`\`\`\n${error.message}\n\`\`\``);
+		}
+	}
+
 	async #triage(job: Job, signal: AbortSignal) {
-		const { output, recordings } = await this.#claude<Triage>(job, "triage-bug", "", TRIAGE, signal);
+		const { output, recordings } = await this.#investigate(job, signal);
 		job.plan = [output.cause && `**Cause:** ${output.cause}`, output.plan].filter(Boolean).join("\n\n");
 		const risky = riskyFiles(output.files, this.#d.config.risky);
 		const fix = output.outcome === "fix_now" || output.outcome === "needs_approval";
@@ -570,7 +585,8 @@ export class Runner {
 			const all = session ? fresh : (await tracker.comments(job.id)).filter((c) => c.author || job.ownComments.includes(c.id));
 			const comments = all.map((c) => `**${job.ownComments.includes(c.id) ? "You, earlier" : c.author}:**\n${c.body}`).join("\n\n");
 			const ticket = session ? "" : `## Ticket ${job.key}: ${job.title}\n\n${job.description || "(no description)"}`;
-			const prompt = [instructions, `Save any recordings in ${artifacts}`, ticket, comments && `## ${session ? "New comments" : "Comments"} on the ticket\n\n${comments}`, details]
+			const commands = `Nobody can approve commands while you work. Besides reading and editing files in this copy of the code, you can only run commands that match these rules, one command at a time:\n\n${config.allowedTools.map((rule) => `- ${rule}`).join("\n")}`;
+			const prompt = [instructions, commands, `Save any recordings in ${artifacts}`, ticket, comments && `## ${session ? "New comments" : "Comments"} on the ticket\n\n${comments}`, details]
 				.filter(Boolean)
 				.join("\n\n");
 			return agents.claude<T>({ name: `${job.key}-${skill}`, cwd, artifacts, prompt, schema, session, onSession, signal });
