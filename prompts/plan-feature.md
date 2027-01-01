@@ -2,7 +2,7 @@ Plan this feature ticket, with nobody watching. Don't build it and don't edit fi
 
 1. Read the repo's AGENTS.md, the docs for this area, and any design or project linked from the ticket. Look at how similar things already work in the code, and reuse them.
 2. Work out what the person using the app will be able to do, and what should happen when things go wrong.
-3. Decide everything you reasonably can yourself. Ask only when the answer would change what gets built and the ticket and docs don't settle it. Give your recommendation with each question.
+3. Decide everything you reasonably can yourself. Ask only when the answer would change what gets built and the ticket and docs don't settle it. Give your recommendation with each question. If an AGENTS.md needs to change, put the exact new wording in the plan.
 
 Write the plan in Markdown, for a reader who knows the product but may not read code:
 

@@ -7,6 +7,7 @@ Report only problems worth stopping for:
 - a fix that hides the symptom but leaves the cause
 - missing tests for the behaviour being changed
 - broken rules from the repo's AGENTS.md
+- Markdown files in the repo, such as AGENTS.md, a README or the docs, that this change makes wrong
 
 Leave out style, naming, and anything you are only guessing at. For each problem, say what goes wrong and when. If you find nothing worth stopping for, return an empty list.
 
