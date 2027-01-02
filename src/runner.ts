@@ -20,6 +20,7 @@ const MAX_ATTEMPTS = 3;
 const MAX_CHECKS = 5;
 /** The steps that record a video. */
 const RECORDS = ["triage-bug", "check-fix", "check-feature"];
+const WRITES_CODE = ["build-fix", "build-feature", "address-review"];
 const MINUTE = 60_000;
 /** Shortest wait before trying a tool again when it is out of usage or signed out. */
 const LIMIT_WAIT = 30 * MINUTE;
@@ -602,7 +603,7 @@ export class Runner {
 		await mkdir(artifacts, { recursive: true });
 
 		const instructions = await readFile(join(import.meta.dirname, "..", "prompts", `${skill}.md`), "utf8");
-		const rules = await Promise.all([...(RECORDS.includes(skill) ? ["record-browser"] : []), "agent-updates", "unslop"].map(skillText));
+		const rules = await Promise.all([...(RECORDS.includes(skill) ? ["record-browser"] : []), ...(WRITES_CODE.includes(skill) ? ["smallest-change"] : []), "agent-updates", "unslop"].map(skillText));
 		const fresh = await this.#newComments(job);
 		const onSession = (id: string) => {
 			job.session = id;

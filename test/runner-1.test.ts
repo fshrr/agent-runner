@@ -23,6 +23,8 @@ test("a small bug goes from ticket to a reviewed PR to done", async () => {
 	const [first, second] = w.calls("claude-calls.jsonl");
 	assert.match(first.prompt, /Click save\. Nothing happens\./);
 	assert.equal(second.resume, first.session, "the build carries on the same conversation");
+	assert.match(second.prompt, /The smallest change that fully works/);
+	assert.doesNotMatch(first.prompt, /The smallest change that fully works/, "only steps that write code need it");
 	for (const name of ["LINEAR_API_KEY", "LINEAR_CLIENT_SECRET", "GH_TOKEN"]) assert.ok(!first.env.includes(name), `${name} must not reach Claude`);
 
 	w.put("gh.json", { prs: [{ ...prs[0], state: "MERGED" }], comments });

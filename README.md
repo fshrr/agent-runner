@@ -31,7 +31,7 @@ A ticket that depends on another one's open PR is built on top of it, as a stack
 | Answer or ask for changes | Comment on the ticket or the PR |
 | Take a ticket back | Move it to any other status, such as Backlog |
 
-The runner only comments when there is something to see or decide, and mentions the people in `ping` when it needs a decision. It never merges or deploys. What it writes, and how it records videos, is set by the `agent-updates`, `record-browser` and `unslop` skills in `plugin/skills`, which it adds to every step that needs them. `src/messages.ts` lays out the comments.
+The runner only comments when there is something to see or decide, and mentions the people in `ping` when it needs a decision. It never merges or deploys. What it writes, and how it records videos, is set by the `agent-updates`, `record-browser` and `unslop` skills in `plugin/skills`. `smallest-change` keeps its code small. The runner adds them to every step that needs them. `src/messages.ts` lays out the comments.
 
 ## Where it runs
 
@@ -58,7 +58,14 @@ Use a fresh Debian 13 VM with 4 cores, 16 GB of memory and 80 GB of disk, and cl
 
 4. Start everything with `agents up`. It comes back by itself after a restart, and updates every Sunday night.
 
-Add the skills to your own chats with `claude --plugin-dir ~/agent-runner/plugin`. Set `TOTAL_AGENTS` in `~/.profile` to change how many agents may run at once across all projects (2 by default).
+Add the skills to your own chats, on any computer:
+
+```bash
+claude plugin marketplace add fshrr/agent-runner
+claude plugin install agent-runner@agent-runner
+```
+
+Set `TOTAL_AGENTS` in `~/.profile` to change how many agents may run at once across all projects (2 by default).
 
 ### Status page and webhooks
 
