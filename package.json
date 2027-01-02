@@ -1,6 +1,6 @@
 {
   "name": "agent-runner",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "description": "Takes bug and feature tickets from Linear to Codex-reviewed pull requests, using Claude Code.",

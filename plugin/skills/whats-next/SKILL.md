@@ -7,6 +7,8 @@ description: Finds what the agents need from you and walks through it, most impo
 
 Read `agent-runner.json` in the repo root for the Linear team, the status names and the GitHub repo. If a status isn't listed there, use Needs Input (input), Agent Ready (ready) and In Review (review).
 
+Load the `unslop` and `agent-updates` skills before you write a comment, and follow them in it.
+
 1. Collect tickets in the input status, and open PRs that aren't waiting on the agent, whose branch starts with `agent/`. Order them: urgent first, then PRs ready to test, then priority, then oldest.
 2. Say how many are waiting, then take the first one.
 3. Explain it in plain English: what it's about, what the agent found, and the one decision needed. Say what you would do. Show the recording or PR link if there is one. When a picture would explain the plan better than words, make one.

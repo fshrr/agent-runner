@@ -7,6 +7,8 @@ description: Files a bug in Linear for the agents to fix. Use when someone descr
 
 Read `agent-runner.json` in the repo root for the Linear team, the bug label and the status names. If a status isn't listed there, use Needs Plan (queue), Needs Input (input) and Agent Ready (ready).
 
+Load the `unslop` and `agent-updates` skills before you write anything, and follow them in the ticket.
+
 Search Linear for the same bug first. If it's already there, say so and add any new details to that ticket instead.
 
 ## Quick note (the default)

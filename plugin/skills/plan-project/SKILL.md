@@ -7,6 +7,8 @@ description: Plans a new feature or project with the user, then creates the Line
 
 Read `agent-runner.json` in the repo root for the Linear team, the feature label and the status names. If they aren't listed there, use Feature, Needs Plan (queue) and Agent Ready (ready).
 
+Load the `unslop` and `agent-updates` skills before you write anything, and follow them in the plan and every ticket.
+
 ## 1. Understand it
 
 Look at the repo's docs, the code and the existing Linear projects first. Finding facts is your job. Decisions are theirs.
